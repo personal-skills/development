@@ -6,10 +6,8 @@ import { fileURLToPath } from "node:url";
 import { computeMetrics, EventLogger } from "../src/events.ts";
 import { readLedgerEntries } from "../src/ledger.ts";
 import { runAutopilot } from "../src/orchestrator.ts";
-import { TaskQueue } from "../src/queue.ts";
 import { loadState, saveState } from "../src/state.ts";
-import type { BugRecord, DevOwner, ExecutionMode, GateResult, PlatformKind, RunState, TaskItem, TaskReport } from "../src/types.ts";
-import { getEnvironmentHealth, getSkillsInventory, readSkillDocument } from "./inventory.ts";
+import type { BugRecord, DevOwner, ExecutionMode, GateResult, RunState, TaskItem } from "../src/types.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(__dirname, "..");
@@ -56,19 +54,12 @@ export function getRunSnapshot(runsDir: string, runId: string) {
 
   const gates: Record<string, GateResult & { diff_stats?: { reuse_pct?: number; lines_added?: number } }> = {};
   const taskCards: Record<string, string> = {};
-  const taskReports: Record<string, TaskReport> = {};
-  const taskLogs: Record<string, string> = {};
   for (const t of tasksDoc.tasks) {
     const gPath = path.join(runDir, "tasks", t.id, "gate.json");
     const g = safeReadJson<(GateResult & { diff_stats?: { reuse_pct?: number; lines_added?: number } }) | null>(gPath, null);
     if (g) gates[t.id] = g;
     const cPath = path.join(runDir, "tasks", t.id, "card.md");
     if (fs.existsSync(cPath)) taskCards[t.id] = fs.readFileSync(cPath, "utf-8");
-    const rPath = path.join(runDir, "tasks", t.id, "report.json");
-    const rep = safeReadJson<TaskReport | null>(rPath, null);
-    if (rep) taskReports[t.id] = rep;
-    const lPath = path.join(runDir, "tasks", t.id, "test.log");
-    if (fs.existsSync(lPath)) taskLogs[t.id] = fs.readFileSync(lPath, "utf-8").slice(0, 8000);
   }
 
   const logger = new EventLogger(runDir);
@@ -88,22 +79,13 @@ export function getRunSnapshot(runsDir: string, runId: string) {
   const planPath = path.join(runDir, "plan.md");
   const planMd = fs.existsSync(planPath) ? fs.readFileSync(planPath, "utf-8") : "";
 
-  const stageGates = {
-    plan: safeReadJson<GateResult | null>(path.join(runDir, "plan_gate.json"), null),
-    contract: safeReadJson<GateResult | null>(path.join(runDir, "contract_gate.json"), null),
-    build: safeReadJson<GateResult | null>(path.join(runDir, "build_gate.json"), null),
-  };
-
   return {
     runId,
     state,
     tasks: tasksDoc.tasks,
     taskCards,
-    taskReports,
-    taskLogs,
     bugs,
     gates,
-    stageGates,
     events,
     metrics: { ...metrics, avg_reuse_pct: avgReusePct },
     decisionSheet,
@@ -113,12 +95,10 @@ export function getRunSnapshot(runsDir: string, runId: string) {
 
 export function listRuns(runsDir: string) {
   if (!fs.existsSync(runsDir)) return [];
-  const entries = fs.readdirSync(runsDir, { withFileTypes: true }).filter((d) => d.isDirectory() && !d.name.startsWith("."));
+  const entries = fs.readdirSync(runsDir, { withFileTypes: true }).filter((d) => d.isDirectory());
   return entries
     .map((d) => {
       const state = safeReadJson<RunState | null>(path.join(runsDir, d.name, "state.json"), null);
-      const tasksDoc = safeReadJson<{ tasks: TaskItem[] }>(path.join(runsDir, d.name, "tasks.json"), { tasks: [] });
-      const doneCount = tasksDoc.tasks.filter((t) => t.status === "done").length;
       const mtime = fs.statSync(path.join(runsDir, d.name)).mtimeMs;
       return {
         id: d.name,
@@ -128,9 +108,6 @@ export function listRuns(runsDir: string) {
         tokens: state?.budget?.tokens ?? 0,
         awaiting_human: state?.awaiting_human ?? null,
         agents: state?.agents ?? {},
-        tasksTotal: tasksDoc.tasks.length,
-        tasksDone: doneCount,
-        stack: state?.stack ?? null,
         mtime,
       };
     })
@@ -182,41 +159,6 @@ export function createBoardServer(runsDir = path.join(PROJECT_ROOT, "runs")): ht
       return;
     }
 
-    if (req.method === "GET" && pathname === "/api/skills") {
-      sendJson(res, 200, getSkillsInventory(PROJECT_ROOT));
-      return;
-    }
-
-    if (req.method === "GET" && pathname === "/api/skills/doc") {
-      const id = url.searchParams.get("id") || "";
-      const content = readSkillDocument(PROJECT_ROOT, id);
-      if (content === null) {
-        sendJson(res, 404, { error: "Skill document not found" });
-        return;
-      }
-      sendJson(res, 200, { id, content });
-      return;
-    }
-
-    if (req.method === "POST" && pathname === "/api/skills/install") {
-      try {
-        const output = execFileSync("sh", [path.join(PROJECT_ROOT, "install.sh")], {
-          cwd: PROJECT_ROOT,
-          encoding: "utf-8",
-          timeout: 30_000,
-        });
-        sendJson(res, 200, { ok: true, output, ...getSkillsInventory(PROJECT_ROOT) });
-      } catch (err) {
-        sendJson(res, 500, { ok: false, error: err instanceof Error ? err.message : String(err) });
-      }
-      return;
-    }
-
-    if (req.method === "GET" && pathname === "/api/environment") {
-      sendJson(res, 200, getEnvironmentHealth(PROJECT_ROOT));
-      return;
-    }
-
     if (req.method === "GET" && pathname === "/api/ledger") {
       sendJson(res, 200, { entries: readLedgerEntries() });
       return;
@@ -225,10 +167,7 @@ export function createBoardServer(runsDir = path.join(PROJECT_ROOT, "runs")): ht
     if (req.method === "GET" && pathname === "/api/state") {
       const runId = url.searchParams.get("run") || listRuns(runsDir)[0]?.id;
       if (!runId) {
-        sendJson(res, 200, {
-          runId: null, state: null, tasks: [], taskCards: {}, taskReports: {}, taskLogs: {},
-          bugs: [], gates: {}, stageGates: {}, events: [], metrics: null,
-        });
+        sendJson(res, 200, { runId: null, state: null, tasks: [], taskCards: {}, bugs: [], gates: {}, events: [], metrics: null });
         return;
       }
       const snap = getRunSnapshot(runsDir, runId);
@@ -343,69 +282,6 @@ export function createBoardServer(runsDir = path.join(PROJECT_ROOT, "runs")): ht
       return;
     }
 
-    const resumeMatch = pathname.match(/^\/api\/runs\/([^/]+)\/resume$/);
-    if (req.method === "POST" && resumeMatch) {
-      const runId = decodeURIComponent(resumeMatch[1]);
-      const runDir = path.join(runsDir, runId);
-      if (!fs.existsSync(runDir)) {
-        sendJson(res, 404, { error: "Run not found" });
-        return;
-      }
-      const stopFile = path.join(runDir, "STOP");
-      if (fs.existsSync(stopFile)) fs.unlinkSync(stopFile);
-      try {
-        const st = loadState(runDir);
-        if (st.stage === "STOPPED" || st.stage === "FAILED") {
-          st.blocked = null;
-          st.stage = fs.existsSync(path.join(runDir, "tasks.json")) ? "BUILD" : "PLAN";
-          saveState(runDir, st);
-        }
-      } catch {
-        // ignore
-      }
-      void runAutopilot({ resumeDir: runDir, pollIntervalMs: 150 }).catch((err) => {
-        console.error(`[abould-board] resume failed for ${runId}:`, err instanceof Error ? err.message : err);
-      });
-      sendJson(res, 202, { ok: true, runId });
-      return;
-    }
-
-    const taskStatusMatch = pathname.match(/^\/api\/runs\/([^/]+)\/tasks\/([^/]+)\/status$/);
-    if (req.method === "POST" && taskStatusMatch) {
-      const runId = decodeURIComponent(taskStatusMatch[1]);
-      const taskId = decodeURIComponent(taskStatusMatch[2]);
-      const runDir = path.join(runsDir, runId);
-      const tasksPath = path.join(runDir, "tasks.json");
-      if (!fs.existsSync(tasksPath)) {
-        sendJson(res, 404, { error: "tasks.json not found" });
-        return;
-      }
-      const body = JSON.parse((await readBody(req)) || "{}") as { status?: TaskItem["status"]; owner?: DevOwner };
-      const q = TaskQueue.fromFile(tasksPath);
-      const task = q.getById(taskId);
-      if (!task) {
-        sendJson(res, 404, { error: "Task not found" });
-        return;
-      }
-      if (body.status && ["queued", "in_progress", "done", "failed", "blocked", "parked"].includes(body.status)) {
-        q.setStatus(taskId, body.status);
-      }
-      if (body.owner && ["frontend", "backend", "data"].includes(body.owner)) {
-        task.owner = body.owner;
-      }
-      q.save(tasksPath);
-      try {
-        const st = loadState(runDir);
-        st.tasks[taskId] = task.status;
-        saveState(runDir, st);
-      } catch {
-        // ignore
-      }
-      new EventLogger(runDir).emit("task_updated", { task: taskId, status: task.status, owner: task.owner });
-      sendJson(res, 200, { ok: true, task });
-      return;
-    }
-
     const rerouteMatch = pathname.match(/^\/api\/runs\/([^/]+)\/bugs\/([^/]+)\/reroute$/);
     if (req.method === "POST" && rerouteMatch) {
       const runId = decodeURIComponent(rerouteMatch[1]);
@@ -439,8 +315,6 @@ export function createBoardServer(runsDir = path.join(PROJECT_ROOT, "runs")): ht
               prdText?: string;
               project?: string;
               executionMode?: ExecutionMode;
-              platforms?: PlatformKind[];
-              mobile?: string;
               autoApprove?: boolean;
             })
           : {};
@@ -468,23 +342,13 @@ export function createBoardServer(runsDir = path.join(PROJECT_ROOT, "runs")): ht
           configPath = customCfgPath;
         }
 
-        const stack = body.platforms?.length || body.mobile
-          ? {
-              ...(body.platforms?.length ? { platforms: body.platforms } : {}),
-              ...(body.mobile ? { mobile: body.mobile } : {}),
-            }
-          : undefined;
-
         void runAutopilot({
           configPath,
           prdPath,
           runsBaseDir: runsDir,
           executionMode: body.executionMode,
-          stack,
           autoApprove: body.autoApprove ?? false,
           pollIntervalMs: 150,
-        }).catch((err) => {
-          console.error("[abould-board] runAutopilot error:", err instanceof Error ? err.message : err);
         });
         sendJson(res, 202, { ok: true, message: "Autopilot run started" });
       } catch (err) {

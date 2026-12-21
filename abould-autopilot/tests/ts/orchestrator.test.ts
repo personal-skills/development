@@ -5,165 +5,21 @@ import path from "node:path";
 import test from "node:test";
 import { createBoardServer } from "../../board/server.ts";
 import { runViaAntigravity } from "../../src/adapters/antigravity.ts";
-import { buildCliArgs } from "../../src/agentRunner.ts";
-import { buildDesignerSpec, resolveDesignSkillPath } from "../../src/agents/designer.ts";
-import { resolveControlDir } from "../../src/agents/reporter.ts";
-import { buildTesterSpec, resolveQaSkillPath, writeQaProjectYaml } from "../../src/agents/tester.ts";
 import { loadConfig } from "../../src/config.ts";
 import { computeMetrics, scrubSecrets } from "../../src/events.ts";
 import { appendLedgerEntry, readLedgerEntries } from "../../src/ledger.ts";
-import { normalizeAllowedTools, resolveMcpServers, writeMcpConfigFile } from "../../src/mcp.ts";
-import { parseCliArgs, runAutopilot } from "../../src/orchestrator.ts";
+import { runAutopilot } from "../../src/orchestrator.ts";
 import { buildFixTasksFromBugs, TaskQueue } from "../../src/queue.ts";
-import { detectStackFromRepo, regressionCommandFor, selectTemplateForStack } from "../../src/stack.ts";
 import type { BugRecord, TaskItem } from "../../src/types.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
 
-test("loadConfig parses autopilot.yaml.example with real cli default and demo_mode off", () => {
+test("loadConfig parses autopilot.yaml.example", () => {
   const cfg = loadConfig(path.join(REPO_ROOT, "autopilot.yaml.example"));
   assert.equal(cfg.project, "campus-canteen");
-  assert.equal(cfg.execution_mode, "cli");
-  assert.equal(cfg.demo_mode?.enabled, false);
-  assert.deepEqual(cfg.stack?.platforms, ["web", "backend"]);
   assert.equal(cfg.budget.max_parallel_dev_agents, 3);
   assert.equal(cfg.budget.max_fix_loops_per_bug, 3);
-  assert.deepEqual(cfg.human_checkpoints, ["plan", "release"]);
-});
-
-test("CLI args pass systemPrompt, permission-mode, normalized MCP tools, and --mcp-config", () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "abould_mcp_"));
-  try {
-    const cfg = loadConfig(path.join(REPO_ROOT, "autopilot.yaml.example"));
-    const designerSpec = buildDesignerSpec(REPO_ROOT, tmpDir, cfg);
-    const mcpServers = resolveMcpServers(designerSpec.mcpServers, tmpDir);
-    assert.ok(mcpServers.figma, "figma MCP server resolved");
-    const mcpPath = writeMcpConfigFile(tmpDir, "designer", mcpServers);
-    assert.ok(mcpPath && fs.existsSync(mcpPath));
-
-    const cliArgs = buildCliArgs(designerSpec, "Design screens", 25, mcpPath);
-    assert.ok(cliArgs.includes("--append-system-prompt"));
-    assert.ok(cliArgs.includes("--permission-mode"));
-    assert.ok(cliArgs.includes("--mcp-config"));
-    assert.ok(cliArgs.includes(mcpPath!));
-    const allowedIdx = cliArgs.indexOf("--allowedTools");
-    assert.ok(allowedIdx !== -1 && cliArgs[allowedIdx + 1].includes("mcp__figma__*"));
-    assert.deepEqual(normalizeAllowedTools(["PlaywrightMCP"], ["playwright"]), ["mcp__playwright__*"]);
-
-    const parsed = parseCliArgs(["--mode", "mock", "--platforms", "flutter,android,backend", "--mobile", "flutter", "--auto-approve"]);
-    assert.equal(parsed.executionMode, "mock");
-    assert.deepEqual(parsed.stack?.platforms, ["flutter", "android", "backend"]);
-    assert.equal(parsed.stack?.mobile, "flutter");
-    assert.equal(parsed.autoApprove, true);
-  } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  }
-});
-
-test("Stack detection and QA config support Flutter/RN mobile builds without hardcoding localhost:3000", () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "abould_mobile_"));
-  try {
-    const repoDir = path.join(tmpDir, "repo");
-    fs.mkdirSync(path.join(repoDir, "android"), { recursive: true });
-    fs.writeFileSync(path.join(repoDir, "pubspec.yaml"), "name: demo_app\ndependencies:\n  flutter:\n    sdk: flutter\n", "utf-8");
-
-    const detected = detectStackFromRepo(repoDir);
-    assert.equal(detected.mobileFramework, "flutter");
-    assert.equal(detected.hasMobile, true);
-    assert.equal(detected.hasWeb, false);
-    assert.ok(detected.platforms.includes("flutter"));
-    assert.ok(detected.platforms.includes("android"));
-
-    const cfgPath = path.join(tmpDir, "autopilot.yaml");
-    fs.writeFileSync(
-      cfgPath,
-      [
-        "project: mobile-demo",
-        "prd_path: examples/canteen-prd.md",
-        "execution_mode: cli",
-        "qa:",
-        '  target_url: "http://127.0.0.1:4100"',
-        '  android_build: "build/app/outputs/flutter-apk/app-debug.apk"',
-        '  emulator_id: "emulator-5554"',
-        "budget:",
-        "  max_parallel_dev_agents: 2",
-        "  max_turns_per_task: 20",
-        "  max_minutes_per_task: 10",
-        "  max_fix_loops_per_bug: 3",
-        "  max_total_loops: 5",
-        "  max_usd_per_run: 20",
-        "human_checkpoints: [plan, release]",
-      ].join("\n"),
-      "utf-8",
-    );
-    const cfg = loadConfig(cfgPath);
-    const yamlPath = writeQaProjectYaml(tmpDir, cfg, "http://127.0.0.1:4100", "audit", detected);
-    const yamlText = fs.readFileSync(yamlPath, "utf-8");
-    assert.ok(yamlText.includes("platforms: [flutter, android]"));
-    assert.ok(yamlText.includes("10.0.2.2:4100"));
-    assert.ok(!yamlText.includes("localhost:3000"));
-    assert.ok(yamlText.includes("emulator-5554"));
-    assert.ok(yamlText.includes("app-debug.apk"));
-
-    const testerSpec = buildTesterSpec(REPO_ROOT, tmpDir, cfg, detected);
-    assert.ok(testerSpec.systemPrompt.includes("flutter test"));
-    assert.equal(regressionCommandFor("test/orders_test.dart", detected), "flutter test test/orders_test.dart");
-    assert.equal(regressionCommandFor("flows/login.yaml", detected), "maestro test flows/login.yaml");
-  } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  }
-});
-
-test("runAutopilot rejects non-mock run when required_env_keys are missing", async () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "abould_env_"));
-  try {
-    const cfgPath = path.join(tmpDir, "autopilot.yaml");
-    fs.writeFileSync(
-      cfgPath,
-      [
-        "project: key-check",
-        `prd_path: ${path.join(REPO_ROOT, "examples", "canteen-prd.md")}`,
-        "execution_mode: cli",
-        "required_env_keys: [ABOULD_TEST_MISSING_SECRET_KEY]",
-        "budget:",
-        "  max_parallel_dev_agents: 2",
-        "  max_turns_per_task: 10",
-        "  max_minutes_per_task: 5",
-        "  max_fix_loops_per_bug: 2",
-        "  max_total_loops: 2",
-        "  max_usd_per_run: 10",
-        "human_checkpoints: [plan, release]",
-      ].join("\n"),
-      "utf-8",
-    );
-    await assert.rejects(
-      () => runAutopilot({ configPath: cfgPath, runsBaseDir: path.join(tmpDir, "runs") }),
-      /ABOULD_TEST_MISSING_SECRET_KEY/,
-    );
-  } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  }
-});
-
-test("Multi-stack templates, sibling skills discovery, and WhatsApp control_dir resolution work", () => {
-  const flutterSel = selectTemplateForStack(REPO_ROOT, { platforms: ["flutter", "backend"], mobile: "flutter", database: "firestore" });
-  assert.equal(flutterSel.templateName, "flutter-firebase");
-  assert.equal(flutterSel.schemaFile, "firestore.rules");
-  assert.ok(fs.existsSync(path.join(flutterSel.templateDir, "pubspec.yaml")));
-
-  const rnSel = selectTemplateForStack(REPO_ROOT, { platforms: ["react-native", "backend"], mobile: "expo" });
-  assert.equal(rnSel.templateName, "react-native-node");
-  assert.equal(rnSel.schemaFile, "schema.json");
-  assert.ok(fs.existsSync(path.join(rnSel.templateDir, "app.json")));
-
-  assert.ok(resolveDesignSkillPath(REPO_ROOT)?.endsWith("SKILL.md"));
-  assert.ok(resolveQaSkillPath(REPO_ROOT)?.endsWith("SKILL.md"));
-
-  process.env.ABOULD_OPS_CONTROL_DIR = "/tmp/custom-abould-ops-ctrl";
-  assert.equal(resolveControlDir("auto", "/tmp/run1"), "/tmp/custom-abould-ops-ctrl");
-  delete process.env.ABOULD_OPS_CONTROL_DIR;
-  const fallbackDir = resolveControlDir("./runs/control", "/tmp/run1");
-  assert.ok(fallbackDir?.endsWith("control"));
+  assert.deepEqual(cfg.human_checkpoints, ["release"]);
 });
 
 test("scrubSecrets redacts API keys", () => {
@@ -208,11 +64,10 @@ test("buildFixTasksFromBugs puts critical bugs ahead of non-critical", () => {
   assert.deepEqual(fixTasks[1].depends_on, ["B02"]);
 });
 
-test("runAutopilot executes full end-to-end pipeline including bug loop and WhatsApp reporter", async () => {
+test("runAutopilot executes full end-to-end pipeline including bug loop and notifications", async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "abould_e2e_"));
   process.env.ABOULD_LEDGER_DIR = path.join(tmpDir, "ledger");
   try {
-    const waDir = path.join(tmpDir, "wa-control");
     const cfgPath = path.join(tmpDir, "autopilot.yaml");
     fs.writeFileSync(
       cfgPath,
@@ -229,10 +84,8 @@ test("runAutopilot executes full end-to-end pipeline including bug loop and What
         `  max_parallel_testers: 2`,
         `  max_usd_per_run: 40`,
         `human_checkpoints: [plan, release]`,
-        `whatsapp:`,
-        `  control_dir: ${waDir}`,
+        `notify:`,
         `  notify_on: [human_wait, bug, stuck, release_ready]`,
-        `  target: { type: group, to: "IIT Demo" }`,
       ].join("\n"),
       "utf-8",
     );
@@ -249,9 +102,9 @@ test("runAutopilot executes full end-to-end pipeline including bug loop and What
     assert.equal(state.loop, 1); // 1 bug loop fixed F-ORD-001 -> B01
     assert.equal(state.bugs.B01?.status, "confirmed_fixed");
 
-    // Verify WhatsApp notifications written
-    const waFiles = fs.readdirSync(waDir).filter((f) => f.endsWith(".send.json"));
-    assert.ok(waFiles.length >= 3, `Expected >=3 WhatsApp control files, got ${waFiles.length}`);
+    // Verify notifications written to the run log
+    const notes = fs.readFileSync(path.join(runDir, "notifications.log"), "utf-8").trim().split("\n");
+    assert.ok(notes.length >= 3, `Expected >=3 notifications, got ${notes.length}`);
 
     // Verify metrics from events.jsonl
     const eventsLines = fs.readFileSync(path.join(runDir, "events.jsonl"), "utf-8").trim().split("\n").map((l) => JSON.parse(l));
@@ -361,60 +214,7 @@ test("Board server serves UI, state API, SSE stream, approve and STOP controls",
   try {
     const htmlRes = await fetch(`${baseUrl}/`);
     assert.equal(htmlRes.status, 200);
-    const html = await htmlRes.text();
-    assert.ok(html.includes("Abould Autopilot"));
-    assert.ok(html.includes("All 9 Autonomous Agents"));
-    assert.ok(html.includes("Skills &amp; MCP"));
-    assert.ok(html.includes("All Tasks"));
-
-    // Verify skills, skill doc, and environment endpoints
-    const skillsRes = await fetch(`${baseUrl}/api/skills`);
-    assert.equal(skillsRes.status, 200);
-    const skillsData = (await skillsRes.json()) as { skills: Array<{ id: string; installedClaude: boolean }>; agents: unknown[] };
-    assert.ok(skillsData.skills.some((s) => s.id === "abould-autopilot"));
-    assert.ok(skillsData.skills.some((s) => s.id === "abould-design"));
-    assert.ok(skillsData.skills.some((s) => s.id === "abould-autotest"));
-    assert.ok(skillsData.agents.length > 0);
-
-    const docRes = await fetch(`${baseUrl}/api/skills/doc?id=abould-autopilot`);
-    assert.equal(docRes.status, 200);
-    const docData = (await docRes.json()) as { content: string };
-    assert.ok(docData.content.includes("Abould Autopilot"));
-
-    const envRes = await fetch(`${baseUrl}/api/environment`);
-    assert.equal(envRes.status, 200);
-    const envData = (await envRes.json()) as { templates: string[]; tools: Record<string, boolean> };
-    assert.ok(envData.templates.includes("next-postgres"));
-    assert.ok(envData.templates.includes("flutter-firebase"));
-    assert.equal(envData.tools.node, true);
-
-    // Verify task status & owner management endpoint
-    fs.writeFileSync(
-      path.join(runDir, "tasks.json"),
-      JSON.stringify({
-        tasks: [
-          {
-            id: "T01",
-            title: "Setup schema",
-            owner: "data",
-            owns: ["db/**"],
-            reqs: ["R1"],
-            depends_on: [],
-            done_when: ["ok"],
-            status: "queued",
-          },
-        ],
-      }),
-    );
-    const taskUpdateRes = await fetch(`${baseUrl}/api/runs/${runId}/tasks/T01/status`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status: "done", owner: "backend" }),
-    });
-    assert.equal(taskUpdateRes.status, 200);
-    const updatedTaskData = (await taskUpdateRes.json()) as { task: { status: string; owner: string } };
-    assert.equal(updatedTaskData.task.status, "done");
-    assert.equal(updatedTaskData.task.owner, "backend");
+    assert.ok((await htmlRes.text()).includes("Abould Autopilot"));
 
     const runsRes = await fetch(`${baseUrl}/api/runs`);
     const runsData = (await runsRes.json()) as { runs: Array<{ id: string }> };

@@ -94,35 +94,16 @@ def main() -> int:
     if missing_ops:
         feedback.append(f"Add missing operationIds to openapi.yaml: {', '.join(missing_ops)}")
 
-    # Schema check (Prisma, SQL, Firestore rules, or JSON/YAML document schema)
+    # Schema check
     if args.schema:
         schema_ok = False
         schema_detail = f"missing {args.schema}"
         if os.path.isfile(args.schema):
             with open(args.schema, encoding="utf-8") as fh:
                 schema_text = fh.read()
-            has_relational = bool(re.search(r"^\s*(?:model\s+\w+|CREATE\s+TABLE\s+)", schema_text, re.MULTILINE | re.IGNORECASE))
-            has_firestore = bool(re.search(r"\bmatch\s+/[^\s{]+", schema_text)) and (
-                "cloud.firestore" in schema_text or "rules_version" in schema_text
-            )
-            has_doc_schema = False
-            if args.schema.endswith(".json"):
-                try:
-                    parsed_schema = json.loads(schema_text)
-                    has_doc_schema = isinstance(parsed_schema, dict) and bool(
-                        parsed_schema.get("collections") or parsed_schema.get("entities") or parsed_schema.get("properties")
-                    )
-                except Exception:
-                    has_doc_schema = False
-            schema_ok = has_relational or has_firestore or has_doc_schema
-            if has_relational:
-                schema_detail = "schema defines relational models/tables"
-            elif has_firestore:
-                schema_detail = "firestore.rules defines collection match rules"
-            elif has_doc_schema:
-                schema_detail = "schema.json defines collections/entities"
-            else:
-                schema_detail = "schema has no model, CREATE TABLE, Firestore match rule, or collections"
+            has_entities = bool(re.search(r"^\s*(?:model\s+\w+|CREATE\s+TABLE\s+)", schema_text, re.MULTILINE | re.IGNORECASE))
+            schema_ok = has_entities
+            schema_detail = "schema defines entities" if has_entities else "schema has no model or CREATE TABLE"
         checks.append({"name": "schema_valid", "ok": schema_ok, "detail": schema_detail})
         if not schema_ok:
             feedback.append(schema_detail)

@@ -2,7 +2,7 @@
 
 > **One product requirement in. A designed, built, integrated, and QA-verified local web app out.**
 
-`abould-autopilot` is the deterministic state-machine orchestrator, parallel git-worktree runner, anti-cheat Python gate suite, bug-loop router, and live SSE telemetry board that connects the Abould skill ecosystem (`abould-design`, `abould-autotest`, `abould-code-review`, `abould-dev-brief`, and `abould-ops`) into an end-to-end `E0` delivery pipeline.
+`abould-autopilot` is the deterministic state-machine orchestrator, parallel git-worktree runner, anti-cheat Python gate suite, bug-loop router, and live SSE telemetry board that connects the Abould skill ecosystem (`modules/design`, `modules/autotest`, and `modules/code-review`, plus generic notifications) into an end-to-end `E0` delivery pipeline.
 
 > [!IMPORTANT]
 > **Core Principle:** Control flow lives in deterministic TypeScript code ([`src/orchestrator.ts`](src/orchestrator.ts)) and verification lives in deterministic Python scripts ([`gates/*.py`](gates/)), never in LLM self-reporting.
@@ -30,7 +30,7 @@
 
 ## Architecture & State Machine
 
-At most **two human checkpoints** exist in the entire pipeline (**Plan Approval** and **Release Approval**). Once approved, Design (`abould-design`) and Contract (`Architect`) execute in parallel, followed by 3 isolated dev worktrees (`frontend`, `backend`, `data`) executing dependency-ready task cards concurrently.
+At most **two human checkpoints** exist in the entire pipeline (**Plan Approval** and **Release Approval**). Once approved, Design (`modules/design`) and Contract (`Architect`) execute in parallel, followed by 3 isolated dev worktrees (`frontend`, `backend`, `data`) executing dependency-ready task cards concurrently.
 
 ```mermaid
 flowchart TD
@@ -82,8 +82,8 @@ npm run typecheck
 # 3. Start the Live Telemetry Board (http://127.0.0.1:3400)
 npm run board
 
-# 4. In another terminal, run a real Autopilot build (or pass --mode mock for a dry run)
-npm run autopilot -- --config autopilot.yaml.example --prd examples/canteen-prd.md --mode mock --auto-approve
+# 4. In another terminal, run an end-to-end Autopilot dry run
+npm run autopilot -- --config autopilot.yaml.example --prd examples/canteen-prd.md --auto-approve
 ```
 
 To install `abould-autopilot` as a Claude Code / Antigravity skill and register its subagents:
@@ -125,7 +125,7 @@ flowchart LR
 ```
 
 - **Strict Ownership:** `gate_plan.py` enforces disjoint `owns` globs across all tasks and reserves root/DB/infra files (`package.json`, `tsconfig.json`, `db/`, `prisma/`, `infra/`, `.github/`) exclusively for `data`.
-- **Design Gating:** `Architect` runs concurrently with `abould-design`; only `frontend` tasks wait on `design/handoff.md`, `design/tokens.json`, and `design/screens.json`.
+- **Design Gating:** `Architect` runs concurrently with `modules/design`; only `frontend` tasks wait on `design/handoff.md`, `design/tokens.json`, and `design/screens.json`.
 - **Merge Order:** `INTEGRATE` always merges `wt/data` → `wt/backend` → `wt/frontend` into `integration`, runs the 12-area review checklist ([`references/code-review-checklist.md`](references/code-review-checklist.md)), and probes `/api/health`.
 
 </details>
@@ -148,7 +148,7 @@ Every stage transition requires an `exit 0` from a Python 3 stdlib-only gate scr
 <details>
 <summary><strong>3. Automated Bug Loop & Routing (<code>route_bug.py</code>)</strong></summary>
 
-Only verified `status == "confirmed"` and `classification == "product_defect"` findings leave `abould-autotest`. See [`references/bug-loop.md`](references/bug-loop.md) for full rules.
+Only verified `status == "confirmed"` and `classification == "product_defect"` findings leave `modules/autotest`. See [`references/bug-loop.md`](references/bug-loop.md) for full rules.
 
 ```mermaid
 flowchart TD
@@ -184,9 +184,6 @@ npm run autopilot -- [options]
 |---|---|
 | `--config <path>` | Path to `autopilot.yaml` (e.g. `autopilot.yaml.example`) |
 | `--prd <path>` | Path to PRD markdown file (e.g. `examples/canteen-prd.md`) |
-| `--mode <mode>` | Override `execution_mode` (`cli`, `sdk`, `antigravity`, `direct-api`, `mock`) |
-| `--platforms <list>` | Comma-separated platforms (`web,backend,flutter,react-native,android,ios`) |
-| `--mobile <framework>` | Mobile framework override (`flutter`, `react-native`, `expo`, `none`) |
 | `--resume <runDir>` | Resume an interrupted or stopped run from `runs/<project>-<ts>` |
 | `--runs-dir <dir>` | Custom base directory for run folders (defaults to `runs/`) |
 | `--auto-approve` | Bypass interactive wait at the Plan Approval checkpoint |
@@ -221,16 +218,13 @@ demo_mode:
   preset_style: "clean-cards"
   skip_design_if_prebaked: true
 
-whatsapp:
-  control_dir: "./runs/control"
+notify:
+  webhook_url: ""             # optional https webhook (Slack/Discord/Teams/any gateway)
   notify_on:
     - human_wait
     - bug
     - stuck
     - release_ready
-  target:
-    type: group               # group | dm
-    to: "<project group>"
 ```
 
 </details>
@@ -270,14 +264,14 @@ Every hand-off lives inside `runs/<project>-<yyyymmdd-hhmm>/` and adheres to [`s
 | `events.jsonl` | Orchestrator | SSE Stream, Reporter, Metrics |
 | `prd.md` (`R1..Rn` tagged) | Orchestrator | Planner, Verifier, Designer, Tester |
 | `plan.md`, `assumptions.md`, `tasks.json` | Planner | Human, `gate_plan.py`, Architect, Orchestrator |
-| `design/{handoff.md,tokens.json,screens.json,sample-data.json}` | Designer (`abould-design`) | Frontend dev agent, Data seed |
+| `design/{handoff.md,tokens.json,screens.json,sample-data.json}` | Designer (`modules/design`) | Frontend dev agent, Data seed |
 | `contracts/{openapi.yaml,schema.prisma,README.md}` | Architect | `gate_contract.py`, Frontend, Backend, Data |
 | `tasks/<id>/card.md` | Orchestrator | Dev agent |
 | `tasks/<id>/{report.json,test.log}` | Dev agent | `gate_task.py` |
 | `tasks/<id>/gate.json` | `gate_task.py` | Orchestrator, Board |
 | `review.json`, `build.json` | Integrator | `gate_build.py`, Orchestrator |
-| `qa/{project.yaml,scope.txt}` | Orchestrator | Tester (`abould-autotest`) |
-| `qa/{merged.json,regression/,report.pdf}` | Tester (`abould-autotest`) | `route_bug.py`, Human Release |
+| `qa/{project.yaml,scope.txt}` | Orchestrator | Tester (`modules/autotest`) |
+| `qa/{merged.json,regression/,report.pdf}` | Tester (`modules/autotest`) | `route_bug.py`, Human Release |
 | `bugs/<bug-id>.json` | `route_bug.py` / Orchestrator | Owner dev agent, Board |
 | `STOP` | Human / Board | Orchestrator kill-switch |
 
@@ -329,7 +323,7 @@ Report back: write {report_path} matching schemas/report.schema.json. If the con
 abould-autopilot/
 ├── SKILL.md                  # Claude / Antigravity skill entry point + Stop hook
 ├── install.sh                # Installs skill + subagents into ~/.claude & ~/.gemini
-├── autopilot.yaml.example    # Sample config: budget caps, demo mode, WhatsApp allow-list
+├── autopilot.yaml.example    # Sample config: budget caps, demo mode, notifications
 ├── docs/spec.md              # Technical specification
 ├── src/
 │   ├── orchestrator.ts       # State machine: INTAKE -> PLAN -> ... -> RELEASE
@@ -377,7 +371,7 @@ npm run test:all
   - `scrubSecrets redacts API keys` — pass
   - `TaskQueue respects dependencies and designReady gating` — pass
   - `buildFixTasksFromBugs puts critical bugs ahead of non-critical` — pass
-  - `runAutopilot executes full end-to-end pipeline including bug loop and WhatsApp reporter` — pass
+  - `runAutopilot executes full end-to-end pipeline including bug loop and notifications` — pass
   - `Board server serves UI, state API, SSE stream, approve and STOP controls` — pass
 
 </details>

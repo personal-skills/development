@@ -1,8 +1,0 @@
-{
-  "expo": {
-    "name": "Abould App",
-    "slug": "abould-app",
-    "version": "1.0.0",
-    "platforms": ["ios", "android"]
-  }
-}

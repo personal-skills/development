@@ -1,4 +1,4 @@
-# 12-Area Code Review Checklist (abould-code-review)
+# 12-Area Code Review Checklist (modules/code-review)
 
 Executed by the Integrator on the merged diff (`main..integration`) before `TEST`:
 

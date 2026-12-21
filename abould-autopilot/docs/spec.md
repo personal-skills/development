@@ -7,8 +7,8 @@ It reuses existing Abould capabilities rather than rebuilding them:
 - **Design + Planning:** `abould-design` (Figma MCP, `abould-product-planner`, `abould-plan-verifier`)
 - **QA + Regression:** `abould-autotest` (`qa_stopgate.py`, `merge_findings.py`, `gen_regression.py`, `qa_report_pdf.py`)
 - **Code Review:** `abould-code-review` (12-area diff checklist)
-- **Task Card Format:** `abould-dev-brief` (`Goal / Read first / Do / Don't touch / Done when / Verify / Report back`)
-- **Notifications:** `abould-ops` WhatsApp control folder (`control/wa-<ts>.send.json`)
+- **Task Card Format:** `prompts/task_card.md` (`Goal / Read first / Do / Don't touch / Done when / Verify / Report back`)
+- **Notifications:** terminal + `<run>/notifications.log` + optional webhook
 
 This repository (`abould-autopilot`) provides the missing orchestration skill and runtime:
 1. Claude/Agent Skill (`SKILL.md`, `agents/`, `references/`, `scripts/stop-gate.sh`, `install.sh`)
@@ -28,7 +28,7 @@ States:
 - **TEST & FIX LOOP:** Runs `abould-autotest` (E0 local). Confirmed findings are routed by `route_bug.py` to `bugs/<id>.json` and converted into fix task cards with generated regression tests. Max 3 loops per bug, max 5 total loops.
 
 ## 3. Run Folder Contract (`runs/<project>-<yyyymmdd-hhmm>/`)
-- `autopilot.yaml` — run configuration, presets, budget caps, WhatsApp allow-list
+- `autopilot.yaml` — run configuration, presets, budget caps, notifications
 - `state.json` — current stage, agent statuses, task statuses, bug counters, budget, `awaiting_human`
 - `events.jsonl` — append-only event log powering SSE Live Board & Reporter
 - `prd.md` — normalized PRD text with `R1..Rn` requirement IDs

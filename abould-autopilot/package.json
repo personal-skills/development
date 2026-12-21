@@ -1,6 +1,6 @@
 {
   "name": "abould-autopilot",
-  "version": "1.0.0",
+  "version": "2.1.0",
   "description": "Abould Autopilot: state-machine orchestrator, parallel git-worktree dev agents, deterministic gates, bug loop, and live SSE board.",
   "type": "module",
   "scripts": {
@@ -9,7 +9,11 @@
     "test": "node --no-warnings --experimental-strip-types --test tests/ts/*.test.ts",
     "test:gates": "python3 -m unittest discover -s tests/gates -v",
     "test:all": "npm run test:gates && npm test",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "daemon": "node --no-warnings --experimental-strip-types src/daemon.ts",
+    "service:install": "sh scripts/install-service.sh",
+    "service:uninstall": "sh scripts/install-service.sh --uninstall",
+    "answer": "node --no-warnings --experimental-strip-types src/answer.ts"
   },
   "optionalDependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.1.0"

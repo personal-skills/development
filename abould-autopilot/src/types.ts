@@ -1,6 +1,8 @@
 export type StageName =
   | "INTAKE"
   | "PLAN"
+  | "STACK"
+  | "REQUIREMENTS"
   | "APPROVE"
   | "DESIGN_CONTRACT"
   | "BUILD"
@@ -16,36 +18,6 @@ export type AgentRole = "planner" | "designer" | "architect" | DevOwner | "integ
 export type ExecutionMode = "sdk" | "cli" | "antigravity" | "direct-api" | "mock";
 export type IntensityLevel = "lite" | "full" | "ultra";
 export type Severity = "critical" | "high" | "medium" | "low";
-export type PlatformKind = "web" | "backend" | "flutter" | "react-native" | "android" | "ios";
-
-export interface StackConfig {
-  platforms?: PlatformKind[];
-  frontend?: string;
-  mobile?: string;
-  backend?: string;
-  database?: string;
-  orm?: string;
-  languages?: string[];
-}
-
-export interface QaConfig {
-  target_url?: string;
-  api_url?: string;
-  android_build?: string;
-  ios_build?: string;
-  emulator_id?: string;
-  simulator_id?: string;
-  test_cmd?: string;
-}
-
-export interface McpServerConfig {
-  type?: "stdio" | "http" | "sse";
-  command?: string;
-  args?: string[];
-  url?: string;
-  env?: Record<string, string>;
-  headers?: Record<string, string>;
-}
 
 export interface BudgetConfig {
   max_parallel_dev_agents: number;
@@ -55,6 +27,9 @@ export interface BudgetConfig {
   max_total_loops: number;
   max_parallel_testers: number;
   max_usd_per_run: number;
+  /** Own caps for the design stage so a hard design cannot eat the whole run. */
+  max_usd_design: number;
+  max_minutes_design: number;
 }
 
 export interface AutopilotConfig {
@@ -65,13 +40,23 @@ export interface AutopilotConfig {
   api_provider?: "anthropic" | "gemini" | "openai";
   design_dir?: string;
   brand_colour?: string;
+  /** Client/brand palette overrides: primary, secondary, background, card, text, text_secondary */
+  brand?: Record<string, string>;
+  /** Every chromatic colour must be a shade of the primary hue (client-approved single palette). */
+  single_palette?: boolean;
+  /** Owner's own style guide (markdown/tokens/Figma notes); overrides references/design-style.md. */
+  design_style_file?: string;
   brand_logo?: string;
-  stack?: StackConfig;
-  required_env_keys?: string[];
-  qa?: QaConfig;
-  mcp_servers?: Record<string, McpServerConfig>;
+  /** Colour/style pick. "ask" = asked once with the requirements; "auto" = designer decides; hex or theme-N / style key = fixed. */
+  design?: { colour?: string; style?: string };
+  /** Minutes to wait for the one planned ask (style, stack, keys). 0 = wait forever. After it the run continues with auto choices and mocked keys. */
+  ask_timeout_min?: number;
   budget: BudgetConfig;
   human_checkpoints: Array<"plan" | "release">;
+  /** Layers the owner/client fixed (e.g. {mobile: "flutterflow"}); STACK keeps them. */
+  stack_override?: Record<string, string>;
+  /** .env file checked by the REQUIREMENTS stage (default: <project_dir>/.env or ./.env). */
+  env_file?: string;
   demo_mode?: {
     enabled?: boolean;
     auto_approve_plan_after_min?: number;
@@ -79,10 +64,10 @@ export interface AutopilotConfig {
     preset_style?: string;
     skip_design_if_prebaked?: boolean;
   };
-  whatsapp?: {
-    control_dir?: string;
+  notify?: {
+    /** https webhook for alerts (Slack/Discord/Teams/any gateway); or env AUTOPILOT_WEBHOOK_URL */
+    webhook_url?: string;
     notify_on?: Array<"human_wait" | "bug" | "stuck" | "release_ready">;
-    target?: { type: "group" | "dm"; to: string };
   };
 }
 
@@ -176,7 +161,6 @@ export interface RunState {
   verdict?: string;
   task_attempts?: Record<string, number>;
   gateBlocks?: number;
-  stack?: StackConfig;
 }
 
 export interface AgentRunResult {
@@ -197,5 +181,4 @@ export interface AgentSpec {
   readPaths: string[];
   writePaths: string[];
   systemPrompt: string;
-  mcpOverrides?: Record<string, McpServerConfig>;
 }

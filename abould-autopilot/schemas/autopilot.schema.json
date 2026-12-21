@@ -2,93 +2,152 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "Abould Autopilot Configuration",
   "type": "object",
-  "required": ["project", "prd_path", "budget", "human_checkpoints"],
+  "required": [
+    "project",
+    "prd_path",
+    "budget",
+    "human_checkpoints"
+  ],
   "additionalProperties": true,
   "properties": {
-    "project": { "type": "string", "minLength": 2 },
-    "prd_path": { "type": "string", "minLength": 1 },
-    "execution_mode": { "type": "string", "enum": ["sdk", "cli", "antigravity", "direct-api", "mock"] },
-    "level": { "type": "string", "enum": ["lite", "full", "ultra"] },
-    "design_dir": { "type": "string" },
-    "brand_colour": { "type": "string" },
-    "brand_logo": { "type": "string" },
-    "stack": {
-      "type": "object",
-      "properties": {
-        "platforms": {
-          "type": "array",
-          "items": { "type": "string", "enum": ["web", "backend", "flutter", "react-native", "android", "ios"] }
-        },
-        "frontend": { "type": "string" },
-        "mobile": { "type": "string" },
-        "backend": { "type": "string" },
-        "database": { "type": "string" },
-        "orm": { "type": "string" }
-      }
+    "project": {
+      "type": "string",
+      "minLength": 2
     },
-    "required_env_keys": {
-      "type": "array",
-      "items": { "type": "string" }
+    "prd_path": {
+      "type": "string",
+      "minLength": 1
     },
-    "qa": {
-      "type": "object",
-      "properties": {
-        "target_url": { "type": "string" },
-        "api_url": { "type": "string" },
-        "android_build": { "type": "string" },
-        "ios_build": { "type": "string" },
-        "emulator_id": { "type": "string" },
-        "simulator_id": { "type": "string" },
-        "test_cmd": { "type": "string" }
-      }
+    "execution_mode": {
+      "type": "string",
+      "enum": [
+        "sdk",
+        "cli",
+        "mock"
+      ]
     },
-    "mcp_servers": {
-      "type": "object",
-      "additionalProperties": { "type": "object" }
+    "design_dir": {
+      "type": "string"
+    },
+    "brand_colour": {
+      "type": "string"
+    },
+    "brand_logo": {
+      "type": "string"
     },
     "budget": {
       "type": "object",
-      "required": ["max_parallel_dev_agents", "max_turns_per_task", "max_minutes_per_task", "max_fix_loops_per_bug", "max_total_loops", "max_usd_per_run"],
+      "required": [
+        "max_parallel_dev_agents",
+        "max_turns_per_task",
+        "max_minutes_per_task",
+        "max_fix_loops_per_bug",
+        "max_total_loops",
+        "max_usd_per_run"
+      ],
       "properties": {
-        "max_parallel_dev_agents": { "type": "integer", "minimum": 1, "maximum": 5 },
-        "max_turns_per_task": { "type": "integer", "minimum": 1 },
-        "max_minutes_per_task": { "type": "integer", "minimum": 1 },
-        "max_fix_loops_per_bug": { "type": "integer", "minimum": 1 },
-        "max_total_loops": { "type": "integer", "minimum": 1 },
-        "max_parallel_testers": { "type": "integer", "minimum": 1, "maximum": 5 },
-        "max_usd_per_run": { "type": "number", "minimum": 1 }
+        "max_parallel_dev_agents": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5
+        },
+        "max_turns_per_task": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_minutes_per_task": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_fix_loops_per_bug": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_total_loops": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_parallel_testers": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5
+        },
+        "max_usd_design": { "type": "number", "minimum": 0 },
+        "max_minutes_design": { "type": "number", "minimum": 0 },
+        "max_usd_per_run": {
+          "type": "number",
+          "minimum": 1
+        }
       }
     },
     "human_checkpoints": {
       "type": "array",
-      "items": { "type": "string", "enum": ["plan", "release"] }
+      "items": {
+        "type": "string",
+        "enum": [
+          "plan",
+          "release"
+        ]
+      }
+    },
+    "ask_timeout_min": { "type": "number", "minimum": 0 },
+    "design": {
+      "type": "object",
+      "properties": {
+        "colour": { "type": "string" },
+        "style": { "type": "string" }
+      }
     },
     "demo_mode": {
       "type": "object",
       "properties": {
-        "enabled": { "type": "boolean" },
-        "auto_approve_plan_after_min": { "type": "number", "minimum": 0 },
-        "preset_colour": { "type": "string" },
-        "preset_style": { "type": "string" },
-        "skip_design_if_prebaked": { "type": "boolean" }
+        "enabled": {
+          "type": "boolean"
+        },
+        "auto_approve_plan_after_min": {
+          "type": "number",
+          "minimum": 0
+        },
+        "preset_colour": {
+          "type": "string"
+        },
+        "preset_style": {
+          "type": "string"
+        },
+        "skip_design_if_prebaked": {
+          "type": "boolean"
+        }
       }
     },
-    "whatsapp": {
+    "notify": {
       "type": "object",
       "properties": {
-        "control_dir": { "type": "string" },
+        "webhook_url": {
+          "type": "string",
+          "pattern": "^(https://.*)?$"
+        },
         "notify_on": {
           "type": "array",
-          "items": { "type": "string", "enum": ["human_wait", "bug", "stuck", "release_ready"] }
-        },
-        "target": {
-          "type": "object",
-          "properties": {
-            "type": { "type": "string", "enum": ["group", "dm"] },
-            "to": { "type": "string" }
+          "items": {
+            "type": "string",
+            "enum": [
+              "human_wait",
+              "bug",
+              "stuck",
+              "release_ready"
+            ]
           }
         }
       }
+    },
+    "stack_override": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "env_file": {
+      "type": "string"
     }
   }
 }

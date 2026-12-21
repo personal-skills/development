@@ -1,6 +1,6 @@
 # Bug Loop & Deterministic Routing
 
-1. **Find & Verify:** `abould-autotest` writes verified findings to `qa/merged.json`. Only `status == "confirmed"` and `classification == "product_defect"` leave QA.
+1. **Find & Verify:** `modules/autotest` writes verified findings to `qa/merged.json`. Only `status == "confirmed"` and `classification == "product_defect"` leave QA.
 2. **Route to Owner (`gates/route_bug.py`):**
    - **(a) Suspect files:** Match `suspect_files` or `where.file` against `tasks.json` `owns` globs.
    - **(b) Network / Endpoint:** `/api/*` 5xx or wrong payload -> `backend`; UI wrong despite valid API response -> `frontend`.
@@ -12,5 +12,5 @@
    - `high`: Blocks release. Fixed in current loop.
    - `medium`: Fixed if budget allows, else listed "with conditions".
    - `low`: Batched into one polish task at the end.
-5. **Retest:** Integrator rebuilds; `abould-autotest` runs in `run_mode: retest` with `qa/scope.txt` containing fixed bug cases + P0 regression suite.
+5. **Retest:** Integrator rebuilds; `modules/autotest` runs in `run_mode: retest` with `qa/scope.txt` containing fixed bug cases + P0 regression suite.
 6. **Stop Rules:** Same bug fails 3 loops -> parked in human queue with evidence. Whole loop stops when 0 open confirmed Critical/High and P0 100% tested, or budget cap is reached.

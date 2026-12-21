@@ -1,56 +1,47 @@
 project: campus-canteen
 prd_path: examples/canteen-prd.md
-execution_mode: cli # sdk | cli | antigravity | direct-api | mock
-design_dir: "" # optional pre-built design folder (for demo / stage fallback)
+execution_mode: cli # cli = real headless Claude Code agents (needs `claude` signed in); sdk | direct-api | antigravity; mock = fake dry run only
+design_dir: "" # optional pre-built design folder; leave empty to run the design module
 brand_colour: "#1C8A6A"
 brand_logo: ""
-
-stack:
-  platforms: [web, backend] # add flutter, react-native, android, ios as needed
-  frontend: nextjs
-  mobile: none
-  backend: nextjs-api
-  database: postgresql
-  orm: prisma
-
-# Environment variable NAMES required before real runs start (never store values here)
-required_env_keys: []
-
-qa:
-  target_url: "http://127.0.0.1:3000"
-  api_url: "http://127.0.0.1:3000/api"
-  android_build: ""
-  ios_build: ""
-  emulator_id: ""
-  simulator_id: ""
+# Client-approved theme overrides the house palette (references/design-style.md):
+# brand: {primary: "#1D4ED8", secondary: "#93C5FD", background: "#FFFFFF", card: "#FFFFFF", text: "#0F172A", text_secondary: "#64748B"}
+single_palette: false # true = every colour must be a shade of the primary hue (e.g. "blue palette only")
+design_style_file: "" # optional: your own style guide (markdown/tokens); overrides the house style
+ask_timeout_min: 45 # the one planned ask (style, stack, keys): after this many minutes the run continues on its own (auto style, mocked keys). 0 = wait forever
+design: # colour + style are picked ONCE (with the requirements ask) and never asked again
+  colour: ask # ask | auto | "#RRGGBB" | theme-1..theme-6 (6 themes are researched per product)
+  style: ask # ask | auto | one of the 20 style keys (bento, glass, editorial, ... see modules/design/references/styles.md)
+env_file: "" # .env checked by the REQUIREMENTS stage; empty = <run>/repo/.env or ./.env
+# stack_override: # uncomment when the client fixed a stack; STACK keeps these layers
+#   mobile: flutterflow
+#   db: firebase
 
 budget:
   max_parallel_dev_agents: 3
-  max_turns_per_task: 60
-  max_minutes_per_task: 30
+  max_turns_per_task: 80
+  max_minutes_per_task: 45
   max_fix_loops_per_bug: 3
-  max_total_loops: 5
+  max_total_loops: 6
   max_parallel_testers: 2
-  max_usd_per_run: 40
+  max_usd_design: 25 # design stage has its own cap; at the cap it keeps the best design so far
+  max_minutes_design: 60
+  max_usd_per_run: 150 # raise for large products; the run stops cleanly at this cap
 
-human_checkpoints:
-  - plan
+human_checkpoints: # plan approval off for non-stop runs; add "- plan" to review the plan first
   - release
 
 demo_mode:
-  enabled: false
+  enabled: false # true only for stage demos (auto-approves on a timer, uses presets)
   auto_approve_plan_after_min: 15
   preset_colour: "#1C8A6A"
   preset_style: "clean-cards"
   skip_design_if_prebaked: true
 
-whatsapp:
-  control_dir: "auto" # uses ABOULD_OPS_CONTROL_DIR, ~/Projects/abould-ops/control if present, else runs/<run>/control
+notify: # alerts always print in the terminal and go to <run>/notifications.log
+  webhook_url: "" # optional https webhook (Slack/Discord/Teams/any WhatsApp or SMS gateway); or env AUTOPILOT_WEBHOOK_URL
   notify_on:
     - human_wait
     - bug
     - stuck
     - release_ready
-  target:
-    type: group
-    to: "<project group>"

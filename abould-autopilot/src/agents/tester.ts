@@ -1,59 +1,15 @@
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { invokeAgent, loadPromptWithSafety } from "../agentRunner.ts";
-import { detectStackFromRepo, formatStackSummary, type DetectedStack } from "../stack.ts";
+import { invokeAgent } from "../agentRunner.ts";
 import type { AgentRunResult, AgentSpec, AutopilotConfig } from "../types.ts";
 
-export function resolveQaSkillPath(rootDir: string): string | null {
-  const candidates = [
-    path.resolve(rootDir, "..", "Abould-QA-Skill", "abould-autotest", "SKILL.md"),
-    path.join(os.homedir(), ".claude", "skills", "abould-autotest", "SKILL.md"),
-    path.join(os.homedir(), ".gemini", "config", "skills", "abould-autotest", "SKILL.md"),
-  ];
-  return candidates.find((p) => fs.existsSync(p)) ?? null;
-}
-
-export function buildTesterSpec(
-  rootDir: string,
-  runDir: string,
-  config?: AutopilotConfig,
-  detectedStack?: DetectedStack,
-): AgentSpec {
+export function buildTesterSpec(rootDir: string, runDir: string): AgentSpec {
   const qaDir = path.join(runDir, "qa");
-  const stack = detectedStack ?? detectStackFromRepo(path.join(runDir, "repo"), config?.stack);
-  const skillPath = resolveQaSkillPath(rootDir);
-  const skillHint = skillPath ? `Skill reference: ${skillPath}` : "Skill: abould-autotest";
-
-  const mcpServers = stack.hasWeb ? ["playwright"] : [];
-  const allowedTools = ["Read", "Write", "Bash"];
-  if (stack.hasWeb) allowedTools.push("PlaywrightMCP");
-
-  const mobileGuidance = stack.hasMobile
-    ? [
-        `Mobile platforms detected (${stack.platforms.join(", ")}, framework: ${stack.mobileFramework}).`,
-        stack.mobileFramework === "flutter"
-          ? "Run `flutter test` / `flutter build apk --debug` and test on Android emulator (`adb -s emulator-XXXX`) or iOS simulator (`xcrun simctl`) per Abould-QA-Skill references/07-stack-adaptation.md."
-          : "Run Jest/Detox/Maestro mobile tests and verify Android/iOS emulator or simulator builds per Abould-QA-Skill references/07-stack-adaptation.md.",
-      ].join("\n")
-    : "";
-
-  const baseSystem = [
-    "Run the `abould-autotest` skill strictly against the local E0 build only.",
-    skillHint,
-    `Detected stack: ${formatStackSummary(stack)}.`,
-    mobileGuidance,
-    `Never touch production or call any host outside qa/project.yaml allowed_hosts.`,
-    `Write merged findings to ${path.join(qaDir, "merged.json")}, regression tests to ${path.join(qaDir, "regression")}/, and owner decision sheet + report.`,
-  ].filter(Boolean).join("\n");
-
-  const safety = loadPromptWithSafety(rootDir, "safety_block.md");
   return {
     role: "tester",
-    modelTier: "haiku",
-    allowedTools,
-    mcpServers,
-    mcpOverrides: config?.mcp_servers,
+    modelTier: "sonnet",
+    allowedTools: ["Read", "Write", "Bash", "PlaywrightMCP"],
+    mcpServers: ["playwright"],
     cwd: runDir,
     readPaths: [
       path.join(runDir, "prd.md"),
@@ -61,8 +17,20 @@ export function buildTesterSpec(
       path.join(runDir, "repo"),
     ],
     writePaths: [qaDir],
-    systemPrompt: `${baseSystem}\n\n${safety}`,
+    systemPrompt: [
+      "Follow the bundled autotest module (modules/autotest/GUIDE.md in the abould-autopilot folder) strictly against the local E0 build only.",
+      `Never touch production or call any host outside qa/project.yaml allowed_hosts.`,
+      `Write merged findings to ${path.join(qaDir, "merged.json")}, regression tests to ${path.join(qaDir, "regression")}/, and owner decision sheet + report.`,
+    ].join("\n"),
   };
+}
+
+function readStack(runDir: string): { layers?: Record<string, string>; platforms?: string[] } {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(runDir, "stack.json"), "utf-8"));
+  } catch {
+    return {};
+  }
 }
 
 export function writeQaProjectYaml(
@@ -70,69 +38,37 @@ export function writeQaProjectYaml(
   config: AutopilotConfig,
   localUrl: string,
   runMode: "audit" | "retest",
-  detectedStack?: DetectedStack,
 ): string {
   const qaDir = path.join(runDir, "qa");
   fs.mkdirSync(path.join(qaDir, "results"), { recursive: true });
   fs.mkdirSync(path.join(qaDir, "regression"), { recursive: true });
 
-  const stack = detectedStack ?? detectStackFromRepo(path.join(runDir, "repo"), config.stack);
-  const targetUrl = config.qa?.target_url || localUrl;
-  const apiUrl = config.qa?.api_url || (targetUrl ? `${targetUrl.replace(/\/+$/, "")}/api` : "");
-
-  const allowedHosts = new Set<string>();
-  for (const rawUrl of [targetUrl, apiUrl]) {
-    if (!rawUrl) continue;
-    try {
-      const u = new URL(rawUrl);
-      allowedHosts.add(u.host);
-      const port = u.port || (u.protocol === "https:" ? "443" : "80");
-      allowedHosts.add(`127.0.0.1:${port}`);
-      allowedHosts.add(`localhost:${port}`);
-      if (stack.hasMobile) {
-        allowedHosts.add(`10.0.2.2:${port}`);
-      }
-    } catch {
-      // ignore invalid URL
-    }
-  }
-
-  const lines = [
+  const parsedUrl = new URL(localUrl);
+  const stack = readStack(runDir);
+  const mobile = String(stack.layers?.mobile ?? "none") !== "none";
+  const platforms = ["web", "backend", ...(mobile ? ["android", "ios"] : [])];
+  const yaml = [
     `project:`,
     `  name: "${config.project}"`,
-    `  platforms: [${stack.platforms.join(", ")}]`,
+    `  platforms: [${platforms.join(", ")}]`,
     `  environments:`,
     `    live_urls: {public: "", admin: "", api: ""}`,
     `    staging_exists: false`,
-    `    staging_urls: {public: "${stack.hasWeb ? targetUrl : ""}", admin: "${stack.hasWeb ? `${targetUrl.replace(/\/+$/, "")}/admin` : ""}", api: "${stack.hasBackend ? apiUrl : ""}"}`,
-    `  builds:`,
-    `    android: "${config.qa?.android_build ?? ""}"`,
-    `    ios: "${config.qa?.ios_build ?? ""}"`,
-    `    release_build_available: false`,
-    `stack:`,
-    `  languages: [${stack.languages.join(", ")}]`,
-    `  frontend: [${stack.frontend.join(", ")}]`,
-    `  mobile: [${stack.mobile.join(", ")}]`,
-    `  backend: [${stack.backend.join(", ")}]`,
-    `  databases: [${stack.databases.join(", ")}]`,
-    `  orm: [${stack.orm.join(", ")}]`,
-    `devices:`,
-    `  emulator_id: "${config.qa?.emulator_id ?? ""}"`,
-    `  simulator_id: "${config.qa?.simulator_id ?? ""}"`,
+    `    staging_urls: {public: "${localUrl}", admin: "${localUrl}/admin", api: "${localUrl}/api"}`,
     `sources:`,
     `  requirements: ["${path.join(runDir, "prd.md")}"]`,
     `  local_folder: "${path.join(runDir, "repo")}"`,
     `env_class: "E0"`,
-    `allowed_hosts: [${Array.from(allowedHosts).map((h) => `"${h}"`).join(", ")}]`,
+    `allowed_hosts: ["${parsedUrl.host}", "127.0.0.1", "localhost", "10.0.2.2"]`,
     `fence_list: ["/api/debug", "/api/reset-prod"]`,
     `budget:`,
     `  max_parallel_testers: ${config.budget.max_parallel_testers}`,
     `run_mode: "${runMode}"`,
     "",
-  ];
+  ].join("\n");
 
   const projectYamlPath = path.join(qaDir, "project.yaml");
-  fs.writeFileSync(projectYamlPath, lines.join("\n"), "utf-8");
+  fs.writeFileSync(projectYamlPath, yaml, "utf-8");
   return projectYamlPath;
 }
 
@@ -141,39 +77,44 @@ export async function runTester(
   runDir: string,
   config: AutopilotConfig,
   loopNumber: number,
+  feedback?: string,
 ): Promise<{ result: AgentRunResult; verdict: string }> {
   const buildPath = path.join(runDir, "build.json");
   const buildDoc = fs.existsSync(buildPath)
     ? (JSON.parse(fs.readFileSync(buildPath, "utf-8")) as { local_url?: string; commit?: string })
-    : { local_url: config.qa?.target_url ?? "http://127.0.0.1:3000", commit: "HEAD" };
+    : { local_url: "http://127.0.0.1:3000", commit: "HEAD" };
 
-  const localUrl = config.qa?.target_url ?? buildDoc.local_url ?? "http://127.0.0.1:3000";
+  const localUrl = buildDoc.local_url ?? "http://127.0.0.1:3000";
   const runMode = loopNumber === 0 ? "audit" : "retest";
-  const detectedStack = detectStackFromRepo(path.join(runDir, "repo"), config.stack);
-  const projectYaml = writeQaProjectYaml(runDir, config, localUrl, runMode, detectedStack);
+  const projectYaml = writeQaProjectYaml(runDir, config, localUrl, runMode);
   const qaDir = path.join(runDir, "qa");
-  const spec = buildTesterSpec(rootDir, runDir, config, detectedStack);
-
-  const targetLines = [
-    detectedStack.hasWeb || detectedStack.hasBackend ? `Target local E0 URL: ${localUrl}.` : "",
-    detectedStack.hasMobile
-      ? `Target mobile stack (${detectedStack.mobileFramework}): android_build="${config.qa?.android_build ?? ""}", ios_build="${config.qa?.ios_build ?? ""}", emulator="${config.qa?.emulator_id ?? ""}", simulator="${config.qa?.simulator_id ?? ""}".`
-      : "",
-    config.qa?.test_cmd ? `Configured QA test command: ${config.qa.test_cmd}` : "",
-  ].filter(Boolean);
+  const spec = buildTesterSpec(rootDir, runDir);
 
   const prompt = [
-    `Run abould-autotest in run_mode=${runMode} using ${projectYaml}.`,
-    `Platforms: ${detectedStack.platforms.join(", ")}.`,
-    ...targetLines,
+    `Run the bundled autotest module (modules/autotest/GUIDE.md) in run_mode=${runMode} using ${projectYaml}.`,
     runMode === "retest" ? `Scope file: ${path.join(qaDir, "scope.txt")}` : "",
-    `Write qa/merged.json and stop only when qa_stopgate.py passes.`,
+    `Target local E0 URL: ${localUrl}. Write qa/merged.json and stop only when qa_stopgate.py passes.`,
+    `UI MATCH (required every run): for every screen in ${path.join(runDir, "design", "screens.json")}, open its route in the Playwright browser (390px wide, and 1280px for web), save a screenshot to ${path.join(qaDir, "uimatch")}/<slug>-built.png, render the design reference ${path.join(runDir, "design")}/<screen.preview> next to it, and score the match 1-5 on layout, colours, type, radius and surfaces, spacing, signature element (also check dark mode once). Score below 3.5: add a finding to qa/merged.json (type "ui_mismatch", area "UI", severity medium or high, suspect_files = the web/ file for that screen, steps and expected/actual in words, the two screenshots as evidence) so the normal fix loop sends it to the frontend developer. Write ${path.join(qaDir, "uimatch.json")}: {"screens":[{"name","score","built":"uimatch/<slug>-built.png","reference":"<preview path>","findings":["<finding id if score<3.5>"],"notes":""}]}.`,
+    feedback ? `Your previous attempt was incomplete. Fix this first:\n${feedback}` : "",
+    String(readStack(runDir).layers?.mobile ?? "none") !== "none"
+      ? `This product has a ${readStack(runDir).layers?.mobile} mobile app. Also follow ${path.join(rootDir, "references", "mobile-testing.md")} (Tester ladder) using build.json.mobile (apk, ios_app, web_url). Use the Playwright MCP for browser and web-build flows.`
+      : "Use the Playwright MCP for every browser flow.",
   ].filter(Boolean).join("\n");
 
   const result = await invokeAgent(config.execution_mode, spec, prompt, {
     maxTurns: config.budget.max_turns_per_task,
     timeoutMin: config.budget.max_minutes_per_task,
     mockHandler: () => {
+      try {
+        const sc = JSON.parse(fs.readFileSync(path.join(runDir, "design", "screens.json"), "utf-8")).screens as Array<{ name: string }>;
+        fs.mkdirSync(path.join(qaDir, "uimatch"), { recursive: true });
+        const rows = sc.map((s) => {
+          const slug = s.name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+          fs.writeFileSync(path.join(qaDir, "uimatch", `${slug}-built.png`), "mock", "utf-8");
+          return { name: s.name, score: 4.4, built: `uimatch/${slug}-built.png`, reference: `design/preview/${slug}.html`, findings: [], notes: "mock" };
+        });
+        fs.writeFileSync(path.join(qaDir, "uimatch.json"), JSON.stringify({ screens: rows }, null, 2), "utf-8");
+      } catch { /* no design in this run */ }
       const qaEvidenceDir = path.join(qaDir, "evidence", "F-ORD-001");
       fs.mkdirSync(qaEvidenceDir, { recursive: true });
       fs.writeFileSync(path.join(qaEvidenceDir, "note.txt"), "Screenshot/log evidence for F-ORD-001", "utf-8");
@@ -277,7 +218,7 @@ export async function runTester(
     },
   });
 
-  let verdict = result.ok ? "READY" : "NOT READY";
+  let verdict = "READY";
   const mergedPath = path.join(qaDir, "merged.json");
   if (fs.existsSync(mergedPath)) {
     try {

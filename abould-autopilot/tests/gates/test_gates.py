@@ -106,21 +106,6 @@ class TestGates(unittest.TestCase):
         self.assertEqual(rc2, 1)
         self.assertFalse(res2["pass"])
 
-        # Firestore rules and JSON document schema should also pass contract gate
-        rules = self._write(
-            "contracts/firestore.rules",
-            "rules_version = '2';\nservice cloud.firestore {\n  match /databases/{database}/documents {\n    match /orders/{id} { allow read: if true; }\n  }\n}\n",
-        )
-        rc3, res3 = run_gate("gate_contract.py", ["--openapi", openapi, "--tasks", tasks_ok, "--schema", rules])
-        self.assertEqual(rc3, 0, res3)
-
-        doc_schema = self._write(
-            "contracts/schema.json",
-            json.dumps({"collections": {"Order": {"fields": ["id", "status"]}}}),
-        )
-        rc4, res4 = run_gate("gate_contract.py", ["--openapi", openapi, "--tasks", tasks_ok, "--schema", doc_schema])
-        self.assertEqual(rc4, 0, res4)
-
     def _init_worktree(self) -> tuple[str, str]:
         wt = os.path.join(self.tmp, "wt")
         os.makedirs(os.path.join(wt, "web/app/orders"), exist_ok=True)
@@ -296,3 +281,28 @@ class TestGates(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class UiMatchGateTests(unittest.TestCase):
+    def _run(self, qa):
+        import json, os, subprocess, sys, tempfile
+        d = tempfile.mkdtemp()
+        os.makedirs(os.path.join(d, "design")); os.makedirs(os.path.join(d, "qa"))
+        json.dump({"screens": [{"name": "Home"}, {"name": "Cart"}]}, open(os.path.join(d, "design", "screens.json"), "w"))
+        if qa is not None:
+            json.dump(qa, open(os.path.join(d, "qa", "uimatch.json"), "w"))
+            open(os.path.join(d, "qa", "h.png"), "w").write("x")
+        gate = os.path.join(os.path.dirname(__file__), "..", "..", "gates", "check_uimatch.py")
+        return subprocess.run([sys.executable, gate, "--run", d], capture_output=True, text=True).returncode
+
+    def test_missing_file_fails(self):
+        self.assertEqual(self._run(None), 1)
+
+    def test_missing_screen_fails(self):
+        self.assertEqual(self._run({"screens": [{"name": "Home", "score": 4.5, "built": "h.png"}]}), 1)
+
+    def test_low_score_needs_finding(self):
+        rows = [{"name": "Home", "score": 2.0, "built": "h.png"}, {"name": "Cart", "score": 4.5, "built": "h.png"}]
+        self.assertEqual(self._run({"screens": rows}), 1)
+        rows[0]["findings"] = ["F-UI-001"]
+        self.assertEqual(self._run({"screens": rows}), 0)

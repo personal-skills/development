@@ -3,15 +3,50 @@ import fs from "node:fs";
 import path from "node:path";
 import { runViaAntigravity } from "./adapters/antigravity.ts";
 import { runViaDirectApi } from "./adapters/directApi.ts";
-import { normalizeAllowedTools, resolveMcpServers, writeMcpConfigFile } from "./mcp.ts";
 import type { AgentRunResult, AgentSpec, ExecutionMode } from "./types.ts";
 
 const MODEL_MAP: Record<AgentSpec["modelTier"], string> = {
-  opus: process.env.ABOULD_MODEL_OPUS ?? "claude-opus-4-1",
-  sonnet: process.env.ABOULD_MODEL_SONNET ?? "claude-sonnet-4-5",
-  haiku: process.env.ABOULD_MODEL_HAIKU ?? "claude-haiku-4-5",
-  "skill-default": process.env.ABOULD_MODEL_SONNET ?? "claude-sonnet-4-5",
+  opus: process.env.ABOULD_MODEL_OPUS ?? "claude-opus-5-5",
+  sonnet: process.env.ABOULD_MODEL_SONNET ?? "claude-sonnet-5-5",
+  haiku: process.env.ABOULD_MODEL_HAIKU ?? "claude-haiku-5-5",
+  "skill-default": process.env.ABOULD_MODEL_SONNET ?? "claude-sonnet-5-5",
 };
+
+/**
+ * MCP servers for headless agents. Built-ins: playwright (npx @playwright/mcp) and figma
+ * (only when ABOULD_FIGMA_MCP_URL is set, e.g. the Figma desktop MCP URL). Anything in
+ * ~/.config/abould-autopilot/mcp.json ({"mcpServers": {...}}) is merged in and wins.
+ */
+export function buildMcpServers(names: string[]): Record<string, unknown> {
+  const builtin: Record<string, unknown> = {
+    playwright: { command: "npx", args: ["-y", "@playwright/mcp@latest", "--headless"] },
+  };
+  if (process.env.ABOULD_FIGMA_MCP_URL) {
+    builtin.figma = { type: "http", url: process.env.ABOULD_FIGMA_MCP_URL };
+  }
+  let user: Record<string, unknown> = {};
+  const userPath = path.join(process.env.HOME ?? "", ".config", "abould-autopilot", "mcp.json");
+  try {
+    if (fs.existsSync(userPath)) {
+      user = (JSON.parse(fs.readFileSync(userPath, "utf-8")).mcpServers ?? {}) as Record<string, unknown>;
+    }
+  } catch {
+    user = {};
+  }
+  const out: Record<string, unknown> = {};
+  for (const n of names) {
+    const cfg = user[n] ?? builtin[n];
+    if (cfg) out[n] = cfg;
+  }
+  return out;
+}
+
+/** Allowed-tool list with MCP servers allowed at server level (mcp__<name>). */
+function toolList(spec: AgentSpec, servers: Record<string, unknown>): string[] {
+  const tools = spec.allowedTools.filter((t) => !/MCP$/.test(t));
+  for (const n of Object.keys(servers)) tools.push(`mcp__${n}`);
+  return Array.from(new Set(tools));
+}
 
 export function loadPromptWithSafety(rootDir: string, promptFile: string, vars: Record<string, string> = {}): string {
   const promptPath = path.join(rootDir, "prompts", promptFile);
@@ -26,42 +61,11 @@ export function loadPromptWithSafety(rootDir: string, promptFile: string, vars: 
   return text;
 }
 
-export function buildCliArgs(
-  spec: AgentSpec,
-  prompt: string,
-  maxTurns: number,
-  mcpConfigPath?: string | null,
-): string[] {
-  const args = [
-    "-p",
-    prompt,
-    "--output-format",
-    "json",
-    "--model",
-    MODEL_MAP[spec.modelTier],
-    "--max-turns",
-    String(maxTurns),
-    "--permission-mode",
-    process.env.ABOULD_CLAUDE_PERMISSION_MODE ?? "acceptEdits",
-  ];
-  if (spec.systemPrompt.trim()) {
-    args.push("--append-system-prompt", spec.systemPrompt);
-  }
-  const normalizedTools = normalizeAllowedTools(spec.allowedTools, spec.mcpServers);
-  if (normalizedTools.length > 0) {
-    args.push("--allowedTools", normalizedTools.join(","));
-  }
-  if (mcpConfigPath) {
-    args.push("--mcp-config", mcpConfigPath);
-  }
-  return args;
-}
-
 async function runViaSdk(spec: AgentSpec, prompt: string, maxTurns: number, timeoutMs: number): Promise<AgentRunResult> {
   const started = Date.now();
   try {
     // Dynamic import so repo works even if @anthropic-ai/claude-agent-sdk is not installed
-    const sdk = (await import("@anthropic-ai/claude-agent-sdk")) as {
+    const sdk = (await import("@anthropic-ai/claude-agent-sdk")) as unknown as {
       query?: (opts: Record<string, unknown>) => AsyncIterable<Record<string, unknown>>;
     };
     if (typeof sdk.query !== "function") {
@@ -73,8 +77,6 @@ async function runViaSdk(spec: AgentSpec, prompt: string, maxTurns: number, time
     let output = "";
     let tokens = 0;
     let costUsd = 0;
-    const mcpServers = resolveMcpServers(spec.mcpServers, spec.cwd, spec.mcpOverrides);
-    const allowedTools = normalizeAllowedTools(spec.allowedTools, spec.mcpServers);
 
     try {
       for await (const msg of sdk.query({
@@ -82,9 +84,10 @@ async function runViaSdk(spec: AgentSpec, prompt: string, maxTurns: number, time
         options: {
           cwd: spec.cwd,
           model: MODEL_MAP[spec.modelTier],
-          systemPrompt: spec.systemPrompt,
-          allowedTools,
-          ...(Object.keys(mcpServers).length > 0 ? { mcpServers } : {}),
+          systemPrompt: { type: "preset", preset: "claude_code", append: spec.systemPrompt },
+          allowedTools: toolList(spec, buildMcpServers(spec.mcpServers)),
+          mcpServers: buildMcpServers(spec.mcpServers),
+          settingSources: ["user", "project"],
           maxTurns,
           abortController: controller,
         },
@@ -121,11 +124,33 @@ async function runViaSdk(spec: AgentSpec, prompt: string, maxTurns: number, time
 
 async function runViaCli(spec: AgentSpec, prompt: string, maxTurns: number, timeoutMs: number): Promise<AgentRunResult> {
   const started = Date.now();
-  const mcpServers = resolveMcpServers(spec.mcpServers, spec.cwd, spec.mcpOverrides);
-  const mcpConfigPath = writeMcpConfigFile(spec.cwd, spec.role, mcpServers);
-  const args = buildCliArgs(spec, prompt, maxTurns, mcpConfigPath);
-
   return new Promise((resolve) => {
+    const args = [
+      "-p",
+      prompt,
+      "--output-format",
+      "json",
+      "--model",
+      MODEL_MAP[spec.modelTier],
+      "--max-turns",
+      String(maxTurns),
+    ];
+    if (spec.systemPrompt) {
+      // Role instructions + safety block must reach the headless agent.
+      args.push("--append-system-prompt", spec.systemPrompt);
+    }
+    const servers = buildMcpServers(spec.mcpServers);
+    if (Object.keys(servers).length > 0) {
+      fs.mkdirSync(spec.cwd, { recursive: true });
+      const mcpPath = path.join(spec.cwd, `.mcp-${spec.role}.json`);
+      fs.writeFileSync(mcpPath, JSON.stringify({ mcpServers: servers }, null, 2), "utf-8");
+      args.push("--mcp-config", mcpPath);
+    }
+    const tools = toolList(spec, servers);
+    if (tools.length > 0) {
+      args.push("--allowedTools", tools.join(","));
+    }
+
     const child = spawn("claude", args, {
       cwd: spec.cwd,
       stdio: ["ignore", "pipe", "pipe"],
@@ -162,25 +187,22 @@ async function runViaCli(spec: AgentSpec, prompt: string, maxTurns: number, time
       let tokens = 0;
       let costUsd = 0;
       let resultText = stdout;
-      let isError = false;
       try {
         const parsed = JSON.parse(stdout) as Record<string, unknown>;
         resultText = String(parsed.result ?? stdout);
-        isError = parsed.is_error === true;
         const usage = (parsed.usage as Record<string, number> | undefined) ?? {};
         tokens = Number(usage.input_tokens ?? 0) + Number(usage.output_tokens ?? 0);
         costUsd = Number(parsed.total_cost_usd ?? 0);
       } catch {
         // plain output fallback
       }
-      const ok = code === 0 && !isError;
       resolve({
-        ok,
+        ok: code === 0,
         output: resultText,
         tokens,
         cost_usd: costUsd,
         duration_min: Number(((Date.now() - started) / 60000).toFixed(3)),
-        error: ok ? undefined : stderr || resultText || `claude exited ${code}`,
+        error: code === 0 ? undefined : stderr || `claude exited ${code}`,
       });
     });
   });
