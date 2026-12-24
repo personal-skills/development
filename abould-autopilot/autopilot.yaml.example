@@ -41,7 +41,7 @@ demo_mode:
   enabled: false
   auto_approve_plan_after_min: 15
   preset_colour: "#1C8A6A"
-  preset_style: "clean-cards"
+  preset_style: "bento"
   skip_design_if_prebaked: true
 
 whatsapp:

@@ -145,6 +145,15 @@ def find_secrets(text: str) -> list[str]:
     return hits
 
 
+def get_git_receipt(repo: str) -> dict[str, Any]:
+    """Return exact git HEAD SHA and whether the working tree is clean."""
+    rc_sha, sha_out = run_cmd(["git", "rev-parse", "HEAD"], repo, timeout=15)
+    rc_st, st_out = run_cmd(["git", "status", "--porcelain"], repo, timeout=15)
+    head_sha = sha_out.strip() if rc_sha == 0 else ""
+    tree_clean = (rc_st == 0) and not any(line.strip() for line in st_out.splitlines())
+    return {"head_sha": head_sha, "tree_clean": tree_clean}
+
+
 def run_cmd(cmd: str | list[str], cwd: str, timeout: int = 180) -> tuple[int, str]:
     shell = isinstance(cmd, str)
     try:

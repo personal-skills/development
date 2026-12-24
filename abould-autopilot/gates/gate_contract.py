@@ -42,9 +42,13 @@ def extract_operation_ids_and_validate(openapi_text: str) -> tuple[bool, set[str
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Validate OpenAPI contract, operationIds, schema, and mock server")
-    parser.add_argument("--openapi", required=True, help="Path to contracts/openapi.yaml")
+    parser.add_argument("--openapi", default="", help="Path to contracts/openapi.yaml (required unless --local-only, --graphql, --proto, or --trpc)")
+    parser.add_argument("--graphql", default="", help="Path to contracts/schema.graphql (non-REST GraphQL contract)")
+    parser.add_argument("--proto", default="", help="Path to contracts/service.proto (non-REST gRPC contract)")
+    parser.add_argument("--trpc", default="", help="Path to contracts/router.ts (non-REST tRPC contract)")
     parser.add_argument("--tasks", required=True, help="Path to run/tasks.json")
     parser.add_argument("--schema", default="", help="Path to contracts/schema.prisma or schema.sql")
+    parser.add_argument("--local-only", action="store_true", help="Offline/local DB mode (no REST OpenAPI required; validates --schema)")
     parser.add_argument("--mock-url", default="", help="Optional Prism mock URL to probe")
     parser.add_argument("--use-redocly", action="store_true", help="Run npx @redocly/cli lint if available")
     parser.add_argument("--out", default="", help="Optional path to write gate.json")
@@ -53,46 +57,157 @@ def main() -> int:
     checks: list[dict] = []
     feedback: list[str] = []
 
-    if not os.path.isfile(args.openapi):
-        checks.append({"name": "openapi_exists", "ok": False, "detail": f"missing {args.openapi}"})
-        payload = write_gate_json(args.out or None, "contract", "contract", False, checks, "Missing contracts/openapi.yaml")
-        print(json.dumps(payload, indent=2))
-        return 1
+    if args.local_only:
+        if not args.schema:
+            checks.append({"name": "local_schema_required", "ok": False, "detail": "--local-only requires --schema"})
+            payload = write_gate_json(args.out or None, "contract", "contract", False, checks, "--local-only requires --schema")
+            print(json.dumps(payload, indent=2))
+            return 1
+        checks.append({"name": "openapi_lint", "ok": True, "detail": "skipped (--local-only mode)"})
+        checks.append({"name": "operation_ids_mapped", "ok": True, "detail": "skipped (--local-only mode)"})
+    elif args.graphql:
+        if not os.path.isfile(args.graphql):
+            checks.append({"name": "graphql_exists", "ok": False, "detail": f"missing {args.graphql}"})
+            payload = write_gate_json(args.out or None, "contract", "contract", False, checks, f"Missing {args.graphql}")
+            print(json.dumps(payload, indent=2))
+            return 1
+        with open(args.graphql, encoding="utf-8") as fh:
+            gql_text = fh.read()
+        has_root = bool(re.search(r"\btype\s+(?:Query|Mutation|Subscription)\b", gql_text))
+        checks.append({
+            "name": "graphql_lint",
+            "ok": has_root,
+            "detail": "valid GraphQL root type(s) found" if has_root else "schema.graphql missing Query/Mutation/Subscription type",
+        })
+        if not has_root:
+            feedback.append("schema.graphql must define at least one Query, Mutation, or Subscription type")
+        gql_ops: set[str] = set()
+        for blk in re.findall(r"\btype\s+(?:Query|Mutation|Subscription)\s*\{([^}]*)\}", gql_text, re.DOTALL):
+            for field in re.findall(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:\(|:)", blk, re.MULTILINE):
+                gql_ops.add(field)
+        missing_gql: list[str] = []
+        try:
+            for t in load_json(args.tasks).get("tasks", []):
+                for op in t.get("api", []) or []:
+                    if op not in gql_ops:
+                        missing_gql.append(f"{t.get('id')}:{op}")
+        except Exception as exc:
+            missing_gql.append(f"tasks.json error: {exc}")
+        checks.append({
+            "name": "operation_ids_mapped",
+            "ok": not missing_gql,
+            "detail": f"missing GraphQL operations: {missing_gql}" if missing_gql else f"all task api refs mapped ({len(gql_ops)} ops)",
+        })
+        if missing_gql:
+            feedback.append(f"Add missing GraphQL operations: {', '.join(missing_gql)}")
+    elif args.proto:
+        if not os.path.isfile(args.proto):
+            checks.append({"name": "proto_exists", "ok": False, "detail": f"missing {args.proto}"})
+            payload = write_gate_json(args.out or None, "contract", "contract", False, checks, f"Missing {args.proto}")
+            print(json.dumps(payload, indent=2))
+            return 1
+        with open(args.proto, encoding="utf-8") as fh:
+            proto_text = fh.read()
+        has_svc = bool(re.search(r"\bservice\s+\w+\s*\{", proto_text))
+        rpc_ops = set(re.findall(r"\brpc\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(", proto_text))
+        proto_ok = has_svc and bool(rpc_ops)
+        checks.append({
+            "name": "proto_lint",
+            "ok": proto_ok,
+            "detail": f"valid gRPC service with {len(rpc_ops)} rpc(s)" if proto_ok else "service.proto must define a service and at least one rpc",
+        })
+        if not proto_ok:
+            feedback.append("service.proto must define a service and at least one rpc")
+        missing_rpc: list[str] = []
+        try:
+            for t in load_json(args.tasks).get("tasks", []):
+                for op in t.get("api", []) or []:
+                    if op not in rpc_ops:
+                        missing_rpc.append(f"{t.get('id')}:{op}")
+        except Exception as exc:
+            missing_rpc.append(f"tasks.json error: {exc}")
+        checks.append({
+            "name": "operation_ids_mapped",
+            "ok": not missing_rpc,
+            "detail": f"missing gRPC rpcs: {missing_rpc}" if missing_rpc else f"all task api refs mapped ({len(rpc_ops)} rpcs)",
+        })
+        if missing_rpc:
+            feedback.append(f"Add missing gRPC rpc(s): {', '.join(missing_rpc)}")
+    elif args.trpc:
+        if not os.path.isfile(args.trpc):
+            checks.append({"name": "trpc_exists", "ok": False, "detail": f"missing {args.trpc}"})
+            payload = write_gate_json(args.out or None, "contract", "contract", False, checks, f"Missing {args.trpc}")
+            print(json.dumps(payload, indent=2))
+            return 1
+        with open(args.trpc, encoding="utf-8") as fh:
+            trpc_text = fh.read()
+        has_router = bool(re.search(r"\b(?:router|initTRPC|createTRPCRouter)\b", trpc_text))
+        has_proc = bool(re.search(r"\b(?:publicProcedure|protectedProcedure|procedure)\b|\.(?:query|mutation)\s*\(", trpc_text))
+        trpc_ok = has_router and has_proc
+        checks.append({
+            "name": "trpc_lint",
+            "ok": trpc_ok,
+            "detail": "valid tRPC router & procedure definitions found" if trpc_ok else "tRPC router missing router() or procedure/query/mutation definitions",
+        })
+        if not trpc_ok:
+            feedback.append("tRPC contract must define a router and at least one procedure (query/mutation)")
+        trpc_ops = set(re.findall(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*:\s*(?:publicProcedure|protectedProcedure|procedure)\b", trpc_text))
+        missing_trpc: list[str] = []
+        try:
+            for t in load_json(args.tasks).get("tasks", []):
+                for op in t.get("api", []) or []:
+                    if op not in trpc_ops:
+                        missing_trpc.append(f"{t.get('id')}:{op}")
+        except Exception as exc:
+            missing_trpc.append(f"tasks.json error: {exc}")
+        checks.append({
+            "name": "operation_ids_mapped",
+            "ok": not missing_trpc,
+            "detail": f"missing tRPC procedures: {missing_trpc}" if missing_trpc else f"all task api refs mapped ({len(trpc_ops)} procedures)",
+        })
+        if missing_trpc:
+            feedback.append(f"Add missing tRPC procedure(s): {', '.join(missing_trpc)}")
+    else:
+        if not args.openapi or not os.path.isfile(args.openapi):
+            checks.append({"name": "openapi_exists", "ok": False, "detail": f"missing {args.openapi or '--openapi'}"})
+            payload = write_gate_json(args.out or None, "contract", "contract", False, checks, "Missing contracts/openapi.yaml (pass --local-only for offline DB apps)")
+            print(json.dumps(payload, indent=2))
+            return 1
 
-    with open(args.openapi, encoding="utf-8") as fh:
-        openapi_text = fh.read()
+        with open(args.openapi, encoding="utf-8") as fh:
+            openapi_text = fh.read()
 
-    struct_ok, op_ids, struct_detail = extract_operation_ids_and_validate(openapi_text)
-    if args.use_redocly and shutil.which("npx"):
-        rc, out = run_cmd(["npx", "--no-install", "@redocly/cli", "lint", args.openapi], os.path.dirname(args.openapi) or ".")
-        if rc == 0:
-            struct_detail = f"redocly lint passed ({len(op_ids)} operationIds)"
-        elif "not found" not in out.lower() and "could not determine executable" not in out.lower():
-            struct_ok = False
-            struct_detail = out.strip()[:300]
+        struct_ok, op_ids, struct_detail = extract_operation_ids_and_validate(openapi_text)
+        if args.use_redocly and shutil.which("npx"):
+            rc, out = run_cmd(["npx", "--no-install", "@redocly/cli", "lint", args.openapi], os.path.dirname(args.openapi) or ".")
+            if rc == 0:
+                struct_detail = f"redocly lint passed ({len(op_ids)} operationIds)"
+            elif "not found" not in out.lower() and "could not determine executable" not in out.lower():
+                struct_ok = False
+                struct_detail = out.strip()[:300]
 
-    checks.append({"name": "openapi_lint", "ok": struct_ok, "detail": struct_detail})
-    if not struct_ok:
-        feedback.append(struct_detail)
+        checks.append({"name": "openapi_lint", "ok": struct_ok, "detail": struct_detail})
+        if not struct_ok:
+            feedback.append(struct_detail)
 
-    # Check every task.api operationId exists in openapi.yaml
-    missing_ops: list[str] = []
-    try:
-        tasks_doc = load_json(args.tasks)
-        for t in tasks_doc.get("tasks", []):
-            for op in t.get("api", []) or []:
-                if op not in op_ids:
-                    missing_ops.append(f"{t.get('id')}:{op}")
-    except Exception as exc:
-        missing_ops.append(f"tasks.json error: {exc}")
+        # Check every task.api operationId exists in openapi.yaml
+        missing_ops: list[str] = []
+        try:
+            tasks_doc = load_json(args.tasks)
+            for t in tasks_doc.get("tasks", []):
+                for op in t.get("api", []) or []:
+                    if op not in op_ids:
+                        missing_ops.append(f"{t.get('id')}:{op}")
+        except Exception as exc:
+            missing_ops.append(f"tasks.json error: {exc}")
 
-    checks.append({
-        "name": "operation_ids_mapped",
-        "ok": not missing_ops,
-        "detail": f"missing operationIds: {missing_ops}" if missing_ops else "all task api refs exist in openapi.yaml",
-    })
-    if missing_ops:
-        feedback.append(f"Add missing operationIds to openapi.yaml: {', '.join(missing_ops)}")
+        checks.append({
+            "name": "operation_ids_mapped",
+            "ok": not missing_ops,
+            "detail": f"missing operationIds: {missing_ops}" if missing_ops else "all task api refs exist in openapi.yaml",
+        })
+        if missing_ops:
+            feedback.append(f"Add missing operationIds to openapi.yaml: {', '.join(missing_ops)}")
 
     # Schema check (Prisma, SQL, Firestore rules, or JSON/YAML document schema)
     if args.schema:

@@ -22,16 +22,23 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
-from _common import find_secrets, glob_matches, load_json, normalize_rel, run_cmd, write_gate_json
+from _common import find_secrets, get_git_receipt, glob_matches, load_json, normalize_rel, run_cmd, write_gate_json
 
-TEST_FILE_RE = re.compile(r"(?:\.test\.|\.spec\.|__tests__/|/tests?/|test_.*\.py$|_test\.py$)")
+TEST_FILE_RE = re.compile(r"(?:\.test\.|\.spec\.|__tests__/|/tests?/|test_.*\.py$|_test\.py$|_test\.dart$)")
 SKIP_PATTERN_RE = re.compile(
     r"\b(?:test\.skip|it\.skip|describe\.skip|test\.only|it\.only|describe\.only|xit|xtest|xdescribe|fit|fdescribe)\s*\(|"
-    r"@(?:pytest\.mark\.skip|unittest\.skip)\b"
+    r"@(?:pytest\.mark\.skip|unittest\.skip)\b|"
+    r"\bskip\s*:\s*(?:true\b|['\"])"
 )
-TEST_DEF_RE = re.compile(r"\b(?:it|test|describe)\s*\(|^\s*def\s+test_")
+TEST_DEF_RE = re.compile(r"\b(?:it|test|testWidgets|group|describe)\s*\(|^\s*def\s+test_")
+ASSERTION_RE = re.compile(
+    r"\b(?:expect|expectLater|assert\w*|should|verify|rejects|throwsA|findsOneWidget|findsWidgets|findsNothing)\b"
+)
 UNSAFE_CODE_RE = re.compile(
-    r"\b(?:eval|Function)\s*\(|dangerouslySetInnerHTML|console\.log\([^)]*\b(?:password|secret|token|apiKey)\b",
+    r"\b(?:eval|Function)\s*\(|dangerouslySetInnerHTML|"
+    r"(?:console\.log|print|debugPrint)\([^)]*\b(?:password|secret|token|apiKey)\b|"
+    r"\b(?:rawQuery|rawInsert|rawUpdate|rawDelete)\s*\([^)]*\$|"
+    r"\b(?:password|passwd|pwd)\s*[:=]\s*['\"][^'\"]{6,}['\"]",
     re.IGNORECASE,
 )
 
@@ -57,6 +64,32 @@ def check_code_hygiene(worktree: str, base_commit: str) -> tuple[bool, str]:
                 hits.append(f"{cur_file}: {content.strip()[:70]}")
     if hits:
         return False, "unsafe pattern(s): " + "; ".join(hits[:3])
+
+    # Flutter reduced-motion check: repeating AnimationController must respect disableAnimations
+    rc_f, files_out = run_cmd(
+        ["git", "diff", "--name-only", f"{base_commit}..HEAD"] if base_commit else ["git", "diff", "--name-only"],
+        worktree,
+        timeout=20,
+    )
+    if rc_f == 0:
+        a11y_hits: list[str] = []
+        for rel in files_out.splitlines():
+            rel_n = normalize_rel(rel)
+            if not rel_n.endswith(".dart") or TEST_FILE_RE.search(rel_n):
+                continue
+            fp = os.path.join(worktree, rel_n)
+            if not os.path.isfile(fp):
+                continue
+            try:
+                with open(fp, encoding="utf-8", errors="replace") as fh:
+                    src = fh.read()
+                if "AnimationController" in src and ".repeat(" in src and "disableAnimations" not in src:
+                    a11y_hits.append(rel_n)
+            except Exception:
+                pass
+        if a11y_hits:
+            return False, "repeating Flutter AnimationController missing MediaQuery.disableAnimations check: " + ", ".join(a11y_hits[:3])
+
     return True, "no unsafe eval/XSS/secret-log patterns"
 
 
@@ -137,7 +170,23 @@ def check_test_diff(worktree: str, base_commit: str) -> tuple[bool, str]:
     if deleted_only:
         return False, "deleted test(s) detected: " + "; ".join(deleted_only[:3])
 
-    return True, "no skipped or deleted tests"
+    empty_assert_files: list[str] = []
+    for f, added_cnt in added_tests.items():
+        if added_cnt <= 0:
+            continue
+        full_p = os.path.join(worktree, f)
+        if os.path.isfile(full_p):
+            try:
+                with open(full_p, encoding="utf-8", errors="replace") as fh:
+                    body = fh.read()
+                if not ASSERTION_RE.search(body):
+                    empty_assert_files.append(f)
+            except Exception:
+                pass
+    if empty_assert_files:
+        return False, "test file(s) with no assertions detected: " + ", ".join(empty_assert_files[:3])
+
+    return True, "no skipped, deleted, or empty-assertion tests"
 
 
 def compute_diff_stats(worktree: str, base_commit: str) -> dict:
@@ -168,6 +217,7 @@ def main() -> int:
     parser.add_argument("--worktree", required=True, help="Path to agent git worktree")
     parser.add_argument("--base-commit", default="", help="Base commit SHA before task started")
     parser.add_argument("--regression-test", default="", help="Optional regression test command for fix tasks")
+    parser.add_argument("--min-reuse", type=int, default=50, help="Minimum diff reuse_pct threshold (default: 50)")
     parser.add_argument("--out", default="", help="Path to write gate.json")
     args = parser.parse_args()
 
@@ -283,11 +333,14 @@ def main() -> int:
         feedback.append(f"Remove secret pattern(s): {', '.join(secret_hits)}")
 
     diff_stats = compute_diff_stats(args.worktree, args.base_commit)
+    diff_ok = diff_stats["reuse_pct"] >= args.min_reuse
     checks.append({
         "name": "diff_hygiene",
-        "ok": True,
-        "detail": f"+{diff_stats['lines_added']}/-{diff_stats['lines_deleted']} lines across {diff_stats['files_diffed']} file(s), reuse {diff_stats['reuse_pct']}%",
+        "ok": diff_ok,
+        "detail": f"+{diff_stats['lines_added']}/-{diff_stats['lines_deleted']} lines across {diff_stats['files_diffed']} file(s), reuse {diff_stats['reuse_pct']}% (min {args.min_reuse}%)",
     })
+    if not diff_ok:
+        feedback.append(f"Diff reuse score {diff_stats['reuse_pct']}% below minimum {args.min_reuse}%; split or refactor duplicate code")
 
     hygiene_ok, hygiene_detail = check_code_hygiene(args.worktree, args.base_commit)
     checks.append({
@@ -298,6 +351,7 @@ def main() -> int:
     if not hygiene_ok:
         feedback.append(hygiene_detail)
 
+    receipt = get_git_receipt(args.worktree)
     passed = all(c["ok"] for c in checks)
     payload = write_gate_json(
         args.out or None,
@@ -306,7 +360,7 @@ def main() -> int:
         passed,
         checks,
         "Task gate passed." if passed else " | ".join(feedback),
-        {"diff_stats": diff_stats},
+        {"diff_stats": diff_stats, "receipt": receipt},
     )
     print(json.dumps(payload, indent=2))
     return 0 if passed else 1

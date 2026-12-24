@@ -48,6 +48,7 @@ def main():
     ap.add_argument("--run", required=True)
     ap.add_argument("--brand", default="")
     ap.add_argument("--single-palette", action="store_true")
+    ap.add_argument("--require-craft-tokens", action="store_true", help="Require gradients, motion, and shadows tokens")
     a = ap.parse_args()
     d = os.path.join(a.run, "design")
     errors = []
@@ -77,13 +78,25 @@ def main():
     ss = os.path.join(d, "style-spec.md")
     if not (os.path.isfile(ss) and open(ss, encoding="utf-8").read().strip()):
         errors.append("design/style-spec.md missing or empty (the chosen style's recipe: developers build from it)")
+    fn = os.path.join(d, "foundations.md")
+    if not (os.path.isfile(fn) and open(fn, encoding="utf-8").read().strip()):
+        errors.append("design/foundations.md missing or empty (abould-foundation-researcher output required)")
     figma_done = False
     sp = os.path.join(d, "state.json")
     if os.path.isfile(sp):
         try:
-            figma_done = bool(json.load(open(sp, encoding="utf-8")).get("prototypeUrl"))
-        except Exception:
-            pass
+            st_doc = json.load(open(sp, encoding="utf-8"))
+            figma_done = bool(st_doc.get("prototypeUrl"))
+            if int(st_doc.get("auditErrors") or 0) > 0:
+                errors.append(f"design/state.json reports {st_doc.get('auditErrors')} unresolved auditErrors")
+            open_findings = st_doc.get("openFindings") or []
+            if open_findings:
+                errors.append(f"design/state.json has {len(open_findings)} open blocking findings")
+            v_avg = (st_doc.get("judges") or {}).get("visual", {}).get("average")
+            if v_avg is not None and float(v_avg) < 3.7:
+                errors.append(f"design visual judge average {v_avg} is below abould-design 3.7 bar")
+        except Exception as e:
+            errors.append(f"design/state.json is invalid JSON: {e}")
     if not os.path.isfile(os.path.join(d, "preview", "index.html")) and not figma_done:
         errors.append("design/preview/index.html missing: without Figma, draw the screens locally (preview/<slug>.html + index.html board)")
 
@@ -99,6 +112,26 @@ def main():
         for k in ("spacing", "radius"):
             if not isinstance(tokens.get(k), dict) or not tokens[k]:
                 errors.append(f"tokens.{k} missing")
+        for ck in ("gradients", "motion", "shadows"):
+            val = tokens.get(ck)
+            if val is None:
+                if a.require_craft_tokens:
+                    errors.append(f"tokens.{ck} missing (--require-craft-tokens)")
+                continue
+            if not isinstance(val, dict) or not val:
+                errors.append(f"tokens.{ck} must be a non-empty object")
+                continue
+            if ck == "gradients":
+                for gname, gdef in val.items():
+                    stops = gdef.get("stops") if isinstance(gdef, dict) else gdef
+                    if not isinstance(stops, list) or len(stops) < 2:
+                        errors.append(f"tokens.gradients.{gname} must have >= 2 hex colour stops")
+                    elif not all(re.match(r"^#[0-9a-fA-F]{3,8}$", str(st)) for st in stops):
+                        errors.append(f"tokens.gradients.{gname} contains non-hex stop(s)")
+            elif ck == "motion":
+                for mname, mval in val.items():
+                    if not isinstance(mval, (int, float)) or mval < 0 or mval > 2000:
+                        errors.append(f"tokens.motion.{mname} must be a duration in ms (0..2000)")
         light = tokens.get("light") or {}
         if light.get("primary") and light["primary"].lower() != brand["primary"].lower():
             errors.append(f"tokens.light.primary {light['primary']} does not match the brand primary {brand['primary']}")
@@ -140,8 +173,14 @@ def main():
             for s in lst:
                 if not s.get("name") or not s.get("route"):
                     errors.append(f"screen {s} needs name and route")
-                elif not figma_done and not os.path.isfile(os.path.join(d, str(s.get("preview") or "preview/_none_"))):
-                    errors.append(f"screen {s.get('name')} has no preview file (set \"preview\": \"preview/<slug>.html\" and draw it)")
+                elif not figma_done:
+                    prev_path = os.path.join(d, str(s.get("preview") or "preview/_none_"))
+                    if not os.path.isfile(prev_path):
+                        errors.append(f"screen {s.get('name')} has no preview file (set \"preview\": \"preview/<slug>.html\" and draw it)")
+                    else:
+                        prev_html = open(prev_path, encoding="utf-8", errors="replace").read()
+                        if len(prev_html.strip()) < 160 or ("<style" not in prev_html.lower() and "var(--" not in prev_html.lower()):
+                            errors.append(f"screen {s.get('name')} preview is too minimal/unstyled; render full CSS-token layout matching style-spec.md")
             text = json.dumps(lst)
             req_ids = sorted(set(re.findall(r"\bR\d+\b", prd)))
             missing = [r for r in req_ids if r not in text and r not in handoff]

@@ -100,12 +100,15 @@ def main() -> int:
     parser.add_argument("--bugs-dir", required=True, help="Directory to write bugs/B*.json")
     parser.add_argument("--scope-out", default="", help="Optional path to write qa/scope.txt for retest")
     parser.add_argument("--loop", type=int, default=1, help="Current fix loop number")
+    parser.add_argument("--regression-ext", default="", help="Override regression test suffix (e.g. .dart or .spec.ts)")
     parser.add_argument("--out", default="", help="Optional summary JSON output path")
     args = parser.parse_args()
 
     merged = load_json(args.merged)
     tasks_doc = load_json(args.tasks)
     tasks = tasks_doc.get("tasks", [])
+    tasks_blob = json.dumps(tasks)
+    is_dart_project = bool(re.search(r"\.dart\b|pubspec\.yaml|\blib/", tasks_blob))
 
     findings = merged.get("findings", []) if isinstance(merged, dict) else merged
     routed: list[dict] = []
@@ -153,6 +156,11 @@ def main() -> int:
             if cid and cid not in scope_cases:
                 scope_cases.append(cid)
 
+        reg_default = (
+            f"qa/regression/{fid}{args.regression_ext}"
+            if args.regression_ext
+            else (f"qa/regression/{fid}_test.dart" if (is_dart_project or any(s.endswith(".dart") for s in suspect_files)) else f"qa/regression/{fid}.spec.ts")
+        )
         bug_obj = {
             "id": bug_id,
             "finding": fid,
@@ -168,7 +176,7 @@ def main() -> int:
             "suspect_files": suspect_files,
             "owner": owner,
             "routing_reason": reason,
-            "regression_test": str((f.get("regression") or {}).get("test_path") or f"qa/regression/{fid}.spec.ts"),
+            "regression_test": str((f.get("regression") or {}).get("test_path") or reg_default),
             "loop": loop_num,
             "status": "sent",
         }

@@ -11,8 +11,8 @@ import sys
 SHAPES = {"A", "B", "C", "D"}
 KNOWN = {
     "mobile": {"flutter", "flutterflow", "react-native", "none"},
-    "web": {"nextjs", "nextjs-static", "none"},
-    "db": {"postgres-prisma", "firebase", "firestore", "supabase", "none"},
+    "web": {"nextjs", "nextjs-static", "typescript-web", "none"},
+    "db": {"postgres-prisma", "sqlite", "sqflite", "drift", "expo-sqlite", "watermelondb", "firebase", "firestore", "supabase", "none"},
 }
 
 

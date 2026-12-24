@@ -1,0 +1,12 @@
+title = "Abould Autopilot gitleaks config"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "hardcoded-demo-password"
+description = "Detects hardcoded default/demo passwords outside tests"
+regex = '''(?i)(?:password|passwd|pwd|demoPass)\s*[:=]\s*['"](?:DemoPass123!|password123|admin123|changeme|secret123|letmein)['"]'''
+tags = ["password", "demo", "security"]
+[rules.allowlist]
+paths = ['''(?:^|/)(?:tests?|__tests__|qa)/''']

@@ -146,16 +146,64 @@ function sendJson(res: http.ServerResponse, status: number, body: unknown): void
   res.end(json);
 }
 
+class HttpError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function safeDecode(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    throw new HttpError(400, `Malformed URL encoding: ${raw}`);
+  }
+}
+
 function readBody(req: http.IncomingMessage): Promise<string> {
   return new Promise((resolve, reject) => {
-    let data = "";
+    const chunks: Buffer[] = [];
+    let totalBytes = 0;
+    let settled = false;
     req.on("data", (chunk: Buffer) => {
-      data += chunk.toString("utf-8");
-      if (data.length > 1_000_000) reject(new Error("Payload too large"));
+      if (settled) return;
+      totalBytes += chunk.length;
+      if (totalBytes > 1_000_000) {
+        settled = true;
+        reject(new HttpError(413, "Payload too large"));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
     });
-    req.on("end", () => resolve(data));
-    req.on("error", reject);
+    req.on("end", () => {
+      if (settled) return;
+      settled = true;
+      resolve(Buffer.concat(chunks).toString("utf-8"));
+    });
+    req.on("error", (err) => {
+      if (settled) return;
+      settled = true;
+      reject(new HttpError(400, err.message));
+    });
   });
+}
+
+async function parseJsonBody<T extends Record<string, unknown>>(req: http.IncomingMessage): Promise<T> {
+  const raw = await readBody(req);
+  if (!raw.trim()) return {} as T;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new HttpError(400, "JSON body must be an object");
+    }
+    return parsed as T;
+  } catch (err) {
+    if (err instanceof HttpError) throw err;
+    throw new HttpError(400, `Invalid JSON body: ${(err as Error).message}`);
+  }
 }
 
 export function createBoardServer(runsDir = path.join(PROJECT_ROOT, "runs")): http.Server {
@@ -291,7 +339,10 @@ export function createBoardServer(runsDir = path.join(PROJECT_ROOT, "runs")): ht
 
     const approveMatch = pathname.match(/^\/api\/runs\/([^/]+)\/approve$/);
     if (req.method === "POST" && approveMatch) {
-      const runId = decodeURIComponent(approveMatch[1]);
+      let runId: string;
+      try { runId = safeDecode(approveMatch[1]); } catch (err) {
+        sendJson(res, 400, { error: (err as Error).message }); return;
+      }
       const runDir = path.join(runsDir, runId);
       if (!fs.existsSync(runDir)) {
         sendJson(res, 404, { error: "Run not found" });
@@ -311,7 +362,10 @@ export function createBoardServer(runsDir = path.join(PROJECT_ROOT, "runs")): ht
 
     const releaseMatch = pathname.match(/^\/api\/runs\/([^/]+)\/release$/);
     if (req.method === "POST" && releaseMatch) {
-      const runId = decodeURIComponent(releaseMatch[1]);
+      let runId: string;
+      try { runId = safeDecode(releaseMatch[1]); } catch (err) {
+        sendJson(res, 400, { error: (err as Error).message }); return;
+      }
       const runDir = path.join(runsDir, runId);
       if (!fs.existsSync(runDir)) {
         sendJson(res, 404, { error: "Run not found" });
@@ -332,7 +386,10 @@ export function createBoardServer(runsDir = path.join(PROJECT_ROOT, "runs")): ht
 
     const stopMatch = pathname.match(/^\/api\/runs\/([^/]+)\/stop$/);
     if (req.method === "POST" && stopMatch) {
-      const runId = decodeURIComponent(stopMatch[1]);
+      let runId: string;
+      try { runId = safeDecode(stopMatch[1]); } catch (err) {
+        sendJson(res, 400, { error: (err as Error).message }); return;
+      }
       const runDir = path.join(runsDir, runId);
       if (!fs.existsSync(runDir)) {
         sendJson(res, 404, { error: "Run not found" });
@@ -345,7 +402,10 @@ export function createBoardServer(runsDir = path.join(PROJECT_ROOT, "runs")): ht
 
     const resumeMatch = pathname.match(/^\/api\/runs\/([^/]+)\/resume$/);
     if (req.method === "POST" && resumeMatch) {
-      const runId = decodeURIComponent(resumeMatch[1]);
+      let runId: string;
+      try { runId = safeDecode(resumeMatch[1]); } catch (err) {
+        sendJson(res, 400, { error: (err as Error).message }); return;
+      }
       const runDir = path.join(runsDir, runId);
       if (!fs.existsSync(runDir)) {
         sendJson(res, 404, { error: "Run not found" });
@@ -372,15 +432,28 @@ export function createBoardServer(runsDir = path.join(PROJECT_ROOT, "runs")): ht
 
     const taskStatusMatch = pathname.match(/^\/api\/runs\/([^/]+)\/tasks\/([^/]+)\/status$/);
     if (req.method === "POST" && taskStatusMatch) {
-      const runId = decodeURIComponent(taskStatusMatch[1]);
-      const taskId = decodeURIComponent(taskStatusMatch[2]);
+      let runId: string;
+      let taskId: string;
+      try {
+        runId = safeDecode(taskStatusMatch[1]);
+        taskId = safeDecode(taskStatusMatch[2]);
+      } catch (err) {
+        sendJson(res, 400, { error: (err as Error).message }); return;
+      }
       const runDir = path.join(runsDir, runId);
       const tasksPath = path.join(runDir, "tasks.json");
       if (!fs.existsSync(tasksPath)) {
         sendJson(res, 404, { error: "tasks.json not found" });
         return;
       }
-      const body = JSON.parse((await readBody(req)) || "{}") as { status?: TaskItem["status"]; owner?: DevOwner };
+      let body: { status?: TaskItem["status"]; owner?: DevOwner };
+      try {
+        body = await parseJsonBody<{ status?: TaskItem["status"]; owner?: DevOwner }>(req);
+      } catch (err) {
+        const status = err instanceof HttpError ? err.status : 400;
+        sendJson(res, status, { error: (err as Error).message });
+        return;
+      }
       const q = TaskQueue.fromFile(tasksPath);
       const task = q.getById(taskId);
       if (!task) {
@@ -408,14 +481,27 @@ export function createBoardServer(runsDir = path.join(PROJECT_ROOT, "runs")): ht
 
     const rerouteMatch = pathname.match(/^\/api\/runs\/([^/]+)\/bugs\/([^/]+)\/reroute$/);
     if (req.method === "POST" && rerouteMatch) {
-      const runId = decodeURIComponent(rerouteMatch[1]);
-      const bugId = decodeURIComponent(rerouteMatch[2]);
+      let runId: string;
+      let bugId: string;
+      try {
+        runId = safeDecode(rerouteMatch[1]);
+        bugId = safeDecode(rerouteMatch[2]);
+      } catch (err) {
+        sendJson(res, 400, { error: (err as Error).message }); return;
+      }
       const bugPath = path.join(runsDir, runId, "bugs", `${bugId}.json`);
       if (!fs.existsSync(bugPath)) {
         sendJson(res, 404, { error: "Bug not found" });
         return;
       }
-      const body = JSON.parse((await readBody(req)) || "{}") as { owner?: DevOwner };
+      let body: { owner?: DevOwner };
+      try {
+        body = await parseJsonBody<{ owner?: DevOwner }>(req);
+      } catch (err) {
+        const status = err instanceof HttpError ? err.status : 400;
+        sendJson(res, status, { error: (err as Error).message });
+        return;
+      }
       if (!body.owner || !["frontend", "backend", "data"].includes(body.owner)) {
         sendJson(res, 400, { error: "Invalid owner" });
         return;

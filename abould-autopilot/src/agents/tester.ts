@@ -187,7 +187,7 @@ export async function runTester(
     `Platforms: ${detectedStack.platforms.join(", ")}.`,
     ...targetLines,
     runMode === "retest" ? `Scope file: ${path.join(qaDir, "scope.txt")}` : "",
-    `UI MATCH (required when design/screens.json exists): screenshot every screen at 390px/1280px to ${path.join(qaDir, "uimatch")}/<slug>-built.png, compare against ${path.join(runDir, "design")}/<screen.preview>, and write ${path.join(qaDir, "uimatch.json")} (score 1-5; raise F-UI-* finding if < 3.5).`,
+    `UI MATCH (abould-design 3.7+ bar, required when design/screens.json exists): screenshot every screen at 390px/1280px (light & dark) to ${path.join(qaDir, "uimatch")}/<slug>-built.png, evaluate against ${path.join(runDir, "design")}/<screen.preview> AND ${path.join(rootDir, "modules", "design", "references", "visual-rubric.md")} (H1–H12 hard fails + D1–D8 >= 3.7), and write ${path.join(qaDir, "uimatch.json")} (raise an F-UI-* finding if < 3.7 or any H1–H12 hard fail occurs).`,
     feedback ? `Fix previous QA gate feedback:\n${feedback}` : "",
     `Write qa/merged.json and stop only when qa_stopgate.py passes.`,
   ].filter(Boolean).join("\n");

@@ -161,8 +161,14 @@ test("Multi-stack templates, sibling skills discovery, and WhatsApp control_dir 
   assert.ok(designSkill && (designSkill.endsWith("GUIDE.md") || designSkill.endsWith("SKILL.md")));
   assert.ok(qaSkill && (qaSkill.endsWith("GUIDE.md") || qaSkill.endsWith("SKILL.md")));
 
+  const dSpec = buildDesignerSpec(REPO_ROOT, "/tmp/run1");
+  assert.ok(dSpec.systemPrompt.includes("visual-rubric.md"));
+  assert.ok(dSpec.systemPrompt.includes("ui-rules.md"));
+  assert.ok(dSpec.systemPrompt.includes("3.7"));
+  assert.ok(dSpec.allowedTools.includes("WebFetch"));
+
   process.env.ABOULD_OPS_CONTROL_DIR = "/tmp/custom-abould-ops-ctrl";
-  assert.equal(resolveControlDir("auto", "/tmp/run1"), "/tmp/custom-abould-ops-ctrl");
+  assert.equal(resolveControlDir("auto", "/tmp/run1"), path.resolve("/tmp/custom-abould-ops-ctrl"));
   delete process.env.ABOULD_OPS_CONTROL_DIR;
   const fallbackDir = resolveControlDir("./runs/control", "/tmp/run1");
   assert.ok(fallbackDir?.endsWith("control"));

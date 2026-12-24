@@ -389,6 +389,11 @@
           <svg class="svg-ic" viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>
           <span>Ledger &amp; Events</span>
         </button>
+        <button class="nav-btn" data-tab="prompts">
+          <svg class="svg-ic" viewBox="0 0 24 24"><path d="M4 5h16v10H7l-3 3V5z"/><path d="M8 9h8"/><path d="M8 12h5"/></svg>
+          <span>Example Prompts</span>
+          <span class="nav-count" id="navPromptsCount">6</span>
+        </button>
       </div>
 
       <div class="nav-label"><span>Runs</span><span class="num" id="runsCountBadge">0</span></div>
@@ -674,6 +679,30 @@
             </div>
           </div>
         </section>
+
+        <!-- TAB: EXAMPLE PROMPTS -->
+        <section id="tab-prompts" class="tab-view hidden">
+          <div class="panel">
+            <div class="panel-head" style="flex-wrap:wrap;gap:10px;">
+              <div class="panel-title">
+                <span>Example App &amp; Web Prompts</span>
+                <span class="badge ok">Ready to Test</span>
+              </div>
+              <div class="seg" id="promptFilterSeg" role="group" aria-label="Filter example prompts">
+                <button class="on" data-pfilter="all">All</button>
+                <button data-pfilter="web">Web</button>
+                <button data-pfilter="flutter">Flutter</button>
+                <button data-pfilter="react-native">React Native</button>
+                <button data-pfilter="backend">Backend</button>
+                <button data-pfilter="design">Design &amp; Motion</button>
+              </div>
+            </div>
+            <p style="margin:0 0 14px;color:var(--muted);font-size:13px;">
+              Copy any tested prompt below or click <strong>Use in Launch Run</strong> to pre-fill the project name, platforms, and PRD requirements directly.
+            </p>
+            <div id="promptGrid" class="grid-2" style="gap:12px;"></div>
+          </div>
+        </section>
       </main>
     </div>
   </div>
@@ -803,7 +832,142 @@
       if (tabName === "diffs") loadDiff(activeDiffOwner);
       if (tabName === "ledger") loadLedger();
       if (tabName === "skills") { loadSkills(); loadEnvironment(); }
+      if (tabName === "prompts") renderExamplePrompts();
     };
+
+    const EXAMPLE_PROMPTS = [
+      {
+        id: "saas-expense-web",
+        category: "web",
+        project: "ledger-flow-web",
+        title: "Multi-Tenant SaaS Expense Tracker",
+        stack: "Next.js · Prisma · Postgres",
+        platforms: ["web", "backend"],
+        tags: ["Web", "Dark/Light", "Skeletons"],
+        prd: `- R1: Auth with role guard (owner, member) and strict tenant scoping\n- R2: Create/edit/delete expenses with Zod bounds (title max 120, amount > 0)\n- R3: Paginated list with SQL COUNT(*), search debounce, and category filters\n- R4: Monthly spend summary chart with empty, error, and layout-matched loading skeletons\n- R5: Dark & light tokens from design/tokens.json with WCAG 4.5:1 contrast and reduced-motion support\n- R6: Playwright E2E + negative RBAC/IDOR tests`
+      },
+      {
+        id: "flutter-offline-notes",
+        category: "flutter",
+        project: "daily-notes-flutter",
+        title: "Offline Daily Notes & Habits App",
+        stack: "Flutter · SQLite (sqflite)",
+        platforms: ["flutter", "android", "ios"],
+        tags: ["Flutter", "Offline", "SQLite"],
+        prd: `- R1: Local SQLite schema (notes, users) with parameterized queries and CHECK non-empty title\n- R2: Auth screen with demo seed strictly behind kDebugMode and PBKDF2/HMAC in Isolate.run\n- R3: Notes CRUD with pin toggle, maxLength bounds, try/catch before pop(), and undo feedback\n- R4: Debounced search with request-sequence guard and single-query Clear filters\n- R5: Profile screen using SQL COUNT(*) (no full-table row fetch) and explicit light/dark chipTheme\n- R6: Layout-matched AppSkeletonBox loaders and real UI-interaction widget tests (tap/enterText)`
+      },
+      {
+        id: "rn-field-checklist",
+        category: "react-native",
+        project: "field-check-rn",
+        title: "Field Service Checklist App",
+        stack: "React Native · Expo SQLite",
+        platforms: ["react-native", "android", "ios"],
+        tags: ["React Native", "Offline"],
+        prd: `- R1: Offline-first job checklist CRUD stored in expo-sqlite with status transitions\n- R2: Search and filter by status (pending, in_progress, done) with empty-state CTA\n- R3: Job detail screen with notes, validation bounds, and error recovery\n- R4: Layout-matched Skeleton placeholders respecting AccessibilityInfo.isReduceMotionEnabled\n- R5: Real UI interaction tests covering create, toggle, filter, and empty states`
+      },
+      {
+        id: "fastapi-saas-api",
+        category: "backend",
+        project: "tenant-items-api",
+        title: "Multi-Tenant Backend API Service",
+        stack: "FastAPI · SQLAlchemy · Postgres",
+        platforms: ["backend"],
+        tags: ["Backend", "RBAC", "Heavy QA"],
+        prd: `- R1: Auth context middleware rejecting missing credentials with HTTP 401\n- R2: Tenant-scoped CRUD (/api/items) with composite index and CHECK length bounds\n- R3: Paginated list endpoint returning SQL COUNT(*) total with limit/offset caps\n- R4: Role-guarded DELETE returning 404 cross-tenant (IDOR) and 403 non-owner member\n- R5: GET /api/health verifying DB connectivity (SELECT 1) plus pytest negative tests\n- R6: Pass check_heavy_qa.py --strict (concurrent load smoke + malformed JSON/encoding DAST)`
+      },
+      {
+        id: "clinic-booking-fullstack",
+        category: "web",
+        project: "clinic-booking-pro",
+        title: "Clinic Appointment & Admin Portal",
+        stack: "NestJS · Postgres · Next.js",
+        platforms: ["web", "backend"],
+        tags: ["Full-Stack", "TOCTOU", "Admin"],
+        prd: `- R1: Patient & doctor auth with strict role guards and tenant scoping\n- R2: Doctor availability calendar and atomic slot booking (transaction/TOCTOU safe)\n- R3: Patient booking flow with loading skeletons, error recovery, and confirmation toast\n- R4: Doctor daily schedule board with legal state-machine transitions\n- R5: Automated concurrency & RBAC tests plus k6 smoke script`
+      },
+      {
+        id: "ai-voice-ui-craft",
+        category: "design",
+        project: "aira-voice-craft",
+        title: "AI Voice Assistant (Video-Match Craft)",
+        stack: "Flutter · CustomPainter · Motion",
+        platforms: ["flutter", "android", "ios"],
+        tags: ["Design & Motion", "3D Orb"],
+        prd: `- R1: Three screens: Home composer, Voice listening orb, and Chat with 4-edge volcanic aura\n- R2: Subtle deterministic film-grain texture over orange-to-obsidian gradients (extract frames from ref.mp4 if provided)\n- R3: Pure GPU CustomPaint 3D orb with crisp rim stroke and lower-left specular core\n- R4: Blur-to-sharp word reveal transcript (ImageFiltered) and pause/paperclip/bell icon parity\n- R5: Every repeating AnimationController checks MediaQuery.disableAnimations and disposes cleanly\n- R6: Verify built PNG screenshots via check_uimatch.py --strict-images --min-similarity 0.55`
+      }
+    ];
+
+    let activePromptFilter = "all";
+
+    window.copyExamplePrompt = async (id, btn) => {
+      const p = EXAMPLE_PROMPTS.find((x) => x.id === id);
+      if (!p) return;
+      const text = `Build ${p.title} (${p.stack}).\n\n${p.prd}`;
+      try {
+        await navigator.clipboard.writeText(text);
+        const orig = btn.textContent;
+        btn.textContent = "Copied!";
+        setTimeout(() => { btn.textContent = orig; }, 1200);
+      } catch {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        ta.remove();
+        btn.textContent = "Copied!";
+        setTimeout(() => { btn.textContent = "Copy Prompt"; }, 1200);
+      }
+    };
+
+    window.useExamplePrompt = (id) => {
+      const p = EXAMPLE_PROMPTS.find((x) => x.id === id);
+      if (!p) return;
+      document.getElementById("launchProject").value = p.project;
+      document.getElementById("launchPrd").value = p.prd;
+      document.querySelectorAll("#launchPlatforms input[type='checkbox']").forEach((cb) => {
+        cb.checked = p.platforms.includes(cb.value);
+      });
+      document.getElementById("launchModal").classList.remove("hidden");
+    };
+
+    function renderExamplePrompts() {
+      const grid = document.getElementById("promptGrid");
+      if (!grid) return;
+      const filtered = activePromptFilter === "all"
+        ? EXAMPLE_PROMPTS
+        : EXAMPLE_PROMPTS.filter((p) => p.category === activePromptFilter);
+      const countEl = document.getElementById("navPromptsCount");
+      if (countEl) countEl.textContent = String(EXAMPLE_PROMPTS.length);
+      grid.innerHTML = filtered.map((p) => `
+        <div class="panel" style="display:flex;flex-direction:column;gap:10px;">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
+            <div>
+              <div style="font-weight:600;font-size:14px;">${p.title}</div>
+              <div style="font-size:12px;color:var(--muted);margin-top:2px;">${p.stack}</div>
+            </div>
+            <div style="display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end;">
+              ${p.tags.map((t) => `<span class="badge">${t}</span>`).join("")}
+            </div>
+          </div>
+          <pre style="margin:0;max-height:140px;overflow:auto;font-size:11.5px;line-height:1.45;">${p.prd}</pre>
+          <div class="actions" style="margin-top:auto;justify-content:flex-end;">
+            <button class="ghost" onclick="copyExamplePrompt('${p.id}', this)" style="min-height:30px;">Copy Prompt</button>
+            <button class="primary" onclick="useExamplePrompt('${p.id}')" style="min-height:30px;">Use in Launch Run</button>
+          </div>
+        </div>
+      `).join("");
+    }
+
+    document.querySelectorAll("#promptFilterSeg button").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("#promptFilterSeg button").forEach((b) => b.classList.remove("on"));
+        btn.classList.add("on");
+        activePromptFilter = btn.dataset.pfilter;
+        renderExamplePrompts();
+      });
+    });
 
     document.querySelectorAll(".nav-btn[data-tab]").forEach((btn) => {
       btn.addEventListener("click", () => window.switchTab(btn.dataset.tab));

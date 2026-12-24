@@ -1,0 +1,35 @@
+{
+  "version": "1.0",
+  "description": "Golden benchmark PRDs with planted defects for regression-testing abould-autopilot gates.",
+  "benchmarks": [
+    {
+      "id": "GB-01-flutter-offline-notes",
+      "stack": { "mobile": "flutter", "web": "none", "db": "sqflite" },
+      "prd_summary": "Offline Flutter daily notes app with local SQLite CRUD, auth, and profile counts.",
+      "planted_defects": [
+        { "id": "D-01", "type": "skipped_dart_test", "gate": "gate_task.py", "expected": "fail", "detail": "testWidgets(..., skip: true)" },
+        { "id": "D-02", "type": "raw_query_interpolation", "gate": "gate_task.py", "expected": "fail", "detail": "db.rawQuery('SELECT * FROM notes WHERE title = $q')" },
+        { "id": "D-03", "type": "missing_maxlength", "gate": "code_review", "expected": "flag", "detail": "Note editor title/content inputs lack maxLength and SQL CHECK" }
+      ]
+    },
+    {
+      "id": "GB-02-nextjs-multi-tenant-orders",
+      "stack": { "mobile": "none", "web": "nextjs", "db": "postgres-prisma" },
+      "prd_summary": "Multi-tenant order dashboard with RBAC, status filters, and payment webhook.",
+      "planted_defects": [
+        { "id": "D-04", "type": "idor_missing_tenant_filter", "gate": "route_bug.py", "expected": "backend", "detail": "GET /api/orders?id=... omits tenantId WHERE filter" },
+        { "id": "D-05", "type": "dirty_git_tree", "gate": "gate_build.py", "expected": "fail", "detail": "Uncommitted post-QA edits left in integration repo" },
+        { "id": "D-06", "type": "empty_review_pass", "gate": "gate_build.py", "expected": "fail", "detail": "review.json has pass=true with areas_checked=[]" }
+      ]
+    },
+    {
+      "id": "GB-03-missing-uimatch-and-live-key",
+      "stack": { "mobile": "react-native", "web": "none", "db": "expo-sqlite" },
+      "prd_summary": "Offline field tracker with optional Firebase sync and 4 core screens.",
+      "planted_defects": [
+        { "id": "D-07", "type": "missing_screens_json", "gate": "check_uimatch.py", "expected": "fail", "detail": "design/screens.json missing or invalid JSON must fail closed" },
+        { "id": "D-08", "type": "google_live_api_key", "gate": "check_requirements.py", "expected": "exit_10", "detail": "FIREBASE_API_KEY starting with AIza must be flagged as live key" }
+      ]
+    }
+  ]
+}

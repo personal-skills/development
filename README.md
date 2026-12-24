@@ -17,7 +17,8 @@ flowchart LR
 
 | Directory | Tracked in Git | Upstream Source | Role |
 |---|---|---|---|
-| [`abould-autopilot/`](abould-autopilot/README.md) | Yes | [`personal-skills/development`](https://github.com/personal-skills/development) | State-machine orchestrator (`src/`), deterministic Python gates (`gates/`), SSE Live Board (`board/`), agent prompts, schemas, and `next-postgres` scaffold |
+| [`abould-autopilot/`](abould-autopilot/README.md) | Yes | [`personal-skills/development`](https://github.com/personal-skills/development) | State-machine orchestrator (`src/`), deterministic fail-closed Python gates (`gates/`), 1:1 `abould-design` (`3.7+`) workflow, heavy-app QA & video frame extraction, SSE Live Board (`board/`), Windows `.ps1` scripts, agent prompts, schemas, benchmarks, and multi-stack templates (`next-postgres`, `flutter-firebase`, `react-native-node`, `fastapi-sqlalchemy`, `nestjs-postgres`, `devops/`, `qa/`) |
+| [`board-preview/`](board-preview/server.ts) | Yes | Local mock UI | Hardened standalone mock Live Board server (port `3401`) with `Map` lookups, strict JSON/URI parsing, 128 KB body limit, cached HTML, and `404`/`409` state guards |
 | [`personal-skills/`](personal-skills/README.md) | Yes | Local custom skill | Unified UI skill combining `Abould-Design` quality floor, `Ponytail` reuse-first ladder, and automatic routing across GSAP, shadcn, 21st.dev, taste, shaders, and motion libraries |
 | `Abould-Design/` | No (`.gitignore`d local clone) | [`akhilgupta07as/Abould-Design`](https://github.com/akhilgupta07as/Abould-Design) | Product planner, plan verifier, and Figma MCP design pipeline (`abould-design`) |
 | `Abould-QA-Skill/` | No (`.gitignore`d local clone) | [`akhilgupta07as/Abould-QA-Skill`](https://github.com/akhilgupta07as/Abould-QA-Skill) | Autonomous multi-agent QA, finding verification, and regression suite (`abould-autotest`) |
@@ -64,6 +65,7 @@ npm run autopilot -- --config autopilot.yaml.example --prd examples/canteen-prd.
 
 ## Documentation Index
 
+- **[Example Prompts (`EXAMPLE-PROMPTS.md`)](EXAMPLE-PROMPTS.md)** — Ready-to-copy prompts for testing Web, Flutter, React Native, Backend, Full-Stack, and Video-Match Design & Motion
 - **[Abould Autopilot Documentation](abould-autopilot/README.md)** — Architecture, Mermaid diagrams, gate suite, bug loop, CLI & Live Board API
 - **[Skill Entry Point](abould-autopilot/SKILL.md)** — Claude Code & Antigravity skill rules and Stop hook
 - **[Technical Specification](abould-autopilot/docs/spec.md)** — State machine, run folder contracts, and runtime modes

@@ -27,3 +27,6 @@ runs/
 .DS_Store
 *.swp
 *.swo
+
+# Flutter template cache
+**/.dart_tool/

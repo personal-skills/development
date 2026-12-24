@@ -4,7 +4,7 @@ Read: `{run_dir}/prd.md` (requirement IDs `R1..Rn`) and `references/industry-eng
 Write: `{run_dir}/plan.md`, `{run_dir}/tasks.json`, `{run_dir}/assumptions.md`.
 
 Rules:
-- Reuse `abould-product-planner` rules for `plan.md`: roles, RBAC permission matrix (no frontend-only security), flows, screens with all states (loading, empty, error, offline, filled), business rules as "If ... then ...", legal state-machine transitions, data entities with composite indexes, requirement coverage table, and state matrix.
+- Reuse `modules/design/agents/abould-product-planner.md` and `modules/design/references/planning.md` rules for `plan.md`: roles, RBAC permission matrix (no frontend-only security), flows, complete screen inventory (including split auth, admin overview/list/detail/editor, and mobile splash/onboarding if mobile), all states (`loading`, `empty`, `error`, `success`, `offline`), business rules as "If ... then ...", legal state-machine transitions, data entities with composite indexes, requirement coverage table, and state matrix.
 - Apply Ponytail YAGNI discipline: solve every `R`-id cleanly without inventing unrequested screens or extra abstractions. List skipped nice-to-haves in `assumptions.md`.
 - Explicitly plan for multi-tenant/user isolation, bounded DTO/Zod validation parity (client + server), pagination on every list, atomic transactions for state/money/booking mutations (no TOCTOU races), and real API wiring (zero hardcoded `useState` seed lists).
 - `tasks.json`: strictly follow `schemas/tasks.schema.json`. Valid owners: `frontend | backend | data`.

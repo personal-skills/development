@@ -7,6 +7,7 @@ Usage: python3 -I gates/check_requirements.py runs/<run>/requirements.json [--en
 """
 import json
 import os
+import shlex
 import subprocess
 import sys
 
@@ -26,7 +27,7 @@ def load_dotenv(path):
     return values
 
 
-LIVE_MARKERS = ("sk_live_", "rzp_live_", "pk_live_")
+LIVE_MARKERS = ("sk_live_", "rzp_live_", "pk_live_", "AIza", "AKIA", "ghp_")
 
 
 def main():
@@ -57,7 +58,11 @@ def main():
             ok = os.path.exists(os.path.expanduser(it.get("path", iid)))
         elif kind == "cli":
             try:
-                ok = subprocess.run(it.get("command", iid), shell=True, capture_output=True, timeout=30).returncode == 0
+                cmd_parts = shlex.split(str(it.get("command", iid)))
+                if not cmd_parts:
+                    ok = False
+                else:
+                    ok = subprocess.run(cmd_parts, shell=False, capture_output=True, timeout=30).returncode == 0
             except Exception:
                 ok = False
         results.append({"id": iid, "kind": kind, "present": ok, "required": bool(it.get("required", True)),

@@ -36,7 +36,8 @@ function parseFrontmatter(mdText: string): { name?: string; description?: string
 
 function commandExists(cmd: string): boolean {
   try {
-    execFileSync("which", [cmd], { stdio: "ignore" });
+    const checker = process.platform === "win32" ? "where" : "which";
+    execFileSync(checker, [cmd], { stdio: "ignore" });
     return true;
   } catch {
     return false;

@@ -12,7 +12,7 @@ import urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
-from _common import load_json, run_cmd, write_gate_json
+from _common import get_git_receipt, load_json, run_cmd, write_gate_json
 
 
 def main() -> int:
@@ -22,25 +22,38 @@ def main() -> int:
     parser.add_argument("--build", default="", help="Optional path to run/build.json")
     parser.add_argument("--health-url", default="", help="Optional local health check URL (expects HTTP 200)")
     parser.add_argument("--test-cmd", default="", help="Optional full suite command to run in --repo")
+    parser.add_argument("--allow-dirty", action="store_true", help="Allow uncommitted files in repo (not recommended)")
     parser.add_argument("--out", default="", help="Optional path to write gate.json")
     args = parser.parse_args()
 
     checks: list[dict] = []
     feedback: list[str] = []
 
-    # 1. Clean git merge state
+    # 1. Clean git integration state (zero conflicts and zero uncommitted drift)
     rc, st_out = run_cmd(["git", "status", "--porcelain"], args.repo, timeout=30)
-    conflict_lines = [l for l in st_out.splitlines() if l[:2] in ("UU", "AA", "DD", "AU", "UA", "DU", "UD")]
-    merge_ok = rc == 0 and not conflict_lines
+    dirty_lines = [l for l in st_out.splitlines() if l.strip()]
+    conflict_lines = [l for l in dirty_lines if l[:2] in ("UU", "AA", "DD", "AU", "UA", "DU", "UD")]
+    merge_ok = rc == 0 and not conflict_lines and (args.allow_dirty or not dirty_lines)
+    if rc != 0:
+        merge_detail = f"git status failed: {st_out.strip()}"
+    elif conflict_lines:
+        merge_detail = f"conflicts: {conflict_lines}"
+    elif dirty_lines and not args.allow_dirty:
+        merge_detail = f"uncommitted/untracked drift: {dirty_lines[:5]}"
+    else:
+        merge_detail = "clean integration tree"
     checks.append({
         "name": "merge_clean",
         "ok": merge_ok,
-        "detail": f"conflicts: {conflict_lines}" if conflict_lines else "clean integration tree",
+        "detail": merge_detail,
     })
     if not merge_ok:
-        feedback.append(f"Unresolved merge conflicts: {conflict_lines or st_out}")
+        feedback.append(f"Integration tree not clean: {merge_detail}")
 
-    # 2. Code review report check
+    rc_head, head_out = run_cmd(["git", "rev-parse", "HEAD"], args.repo, timeout=15)
+    head_sha = head_out.strip() if rc_head == 0 else ""
+
+    # 2. Code review report check (requires BOTH >= 12 areas checked AND pass=true)
     review_ok = False
     review_detail = f"missing {args.review}"
     if os.path.isfile(args.review):
@@ -49,15 +62,19 @@ def main() -> int:
             conflicts = rev.get("conflicts") or []
             blockers = [f for f in (rev.get("findings") or []) if f.get("severity") in ("blocker", "critical") and f.get("status", "open") == "open"]
             areas = rev.get("areas_checked") or []
-            review_ok = (not conflicts) and (not blockers) and (len(areas) >= 12 or rev.get("pass") is True)
+            rev_commit = str(rev.get("commit") or "").strip()
+            sha_mismatch = bool(rev_commit and head_sha and rev_commit != head_sha)
+            review_ok = (not conflicts) and (not blockers) and (not sha_mismatch) and (len(areas) >= 12 and rev.get("pass") is True)
             if conflicts:
                 review_detail = f"merge conflicts escalated: {conflicts}"
             elif blockers:
                 review_detail = f"{len(blockers)} open blocker review findings"
+            elif sha_mismatch:
+                review_detail = f"stale review commit {rev_commit[:7]} != HEAD {head_sha[:7]}"
             elif not review_ok:
-                review_detail = "review.json did not complete 12-area checklist or pass=true"
+                review_detail = "review.json must have pass=true AND >= 12 areas_checked"
             else:
-                review_detail = "12-area code review clean"
+                review_detail = f"12-area code review clean ({head_sha[:7] or 'verified'})"
         except Exception as exc:
             review_detail = f"invalid review.json: {exc}"
     checks.append({"name": "code_review_clean", "ok": review_ok, "detail": review_detail})
@@ -106,6 +123,7 @@ def main() -> int:
         if not health_ok:
             feedback.append(f"Health endpoint check failed ({health_url}): {health_detail}")
 
+    receipt = get_git_receipt(args.repo)
     passed = all(c["ok"] for c in checks)
     payload = write_gate_json(
         args.out or None,
@@ -114,6 +132,7 @@ def main() -> int:
         passed,
         checks,
         "Build gate passed." if passed else " | ".join(feedback),
+        {"receipt": receipt},
     )
     print(json.dumps(payload, indent=2))
     return 0 if passed else 1

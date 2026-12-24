@@ -89,7 +89,14 @@ npm run autopilot -- --config autopilot.yaml.example --prd examples/canteen-prd.
 To install `abould-autopilot` as a Claude Code / Antigravity skill and register its subagents:
 
 ```bash
+# macOS / Linux
 sh install.sh
+
+# Windows PowerShell
+.\install.ps1
+
+# Verify tools, optional .env live keys, and global skill sync parity
+python3 -I gates/doctor.py --strict-sync
 ```
 
 ---
@@ -137,11 +144,21 @@ Every stage transition requires an `exit 0` from a Python 3 stdlib-only gate scr
 
 | Gate Script | Stage | What It Enforces |
 |---|---|---|
-| [`gates/gate_plan.py`](gates/gate_plan.py) | `PLAN` | Validates `tasks.json` schema, ensures every `R1..Rn` in `prd.md` maps to `>= 1` task, verifies disjoint `owns` globs, checks acyclic `depends_on` DAG, and scans for leaked secrets. |
-| [`gates/gate_contract.py`](gates/gate_contract.py) | `CONTRACT` | Validates OpenAPI 3.x (`@redocly/cli` if installed + built-in structural parser), verifies every `api: [...]` task reference matches an `operationId`, checks `schema.prisma` / `schema.sql` entity definitions, and optionally probes `--mock-url`. |
-| [`gates/gate_task.py`](gates/gate_task.py) | `BUILD` / `FIX` | **Anti-cheat gate:** validates `report.json`, flags `contract_change_needed`, inspects `git diff --name-only` against `owns`, rejects deleted tests or added `.skip`/`.only`/`xit`/`xtest`, **re-runs every `report.tests[].cmd` inside the worktree**, runs `--regression-test` for fixes, and scans diffs for secrets. |
-| [`gates/gate_build.py`](gates/gate_build.py) | `INTEGRATE` | Verifies clean git merge state (no `UU`/`AA`/`DD` conflicts), validates `review.json` and `build.json`, executes full `--test-cmd`, and verifies HTTP 200 on `--health-url`. |
-| [`gates/route_bug.py`](gates/route_bug.py) | `TEST` → `FIX` | Filters `qa/merged.json` to `confirmed` `product_defect` findings, deterministically routes to `frontend` \| `backend` \| `data` \| `unclear`, writes `bugs/<id>.json`, and generates `qa/scope.txt`. |
+| [`gates/gate_plan.py`](gates/gate_plan.py) | `PLAN` | Validates `tasks.json` schema, ensures every `R1..Rn` in `prd.md` maps to `>= 1` task, verifies disjoint `owns` globs (reserves `analysis_options.yaml`, `lib/data/db/`, `contracts/schema.sql`, etc. for `data`), checks acyclic `depends_on` DAG, and scans for leaked secrets. |
+| [`gates/gate_stack.py`](gates/gate_stack.py) | `STACK` | Validates `stack.json` shape (`A–D`), platforms, test commands, and DB support (`postgres-prisma`, `firebase`, `firestore`, `supabase`, `sqlite`, `sqflite`, `drift`, `expo-sqlite`, `watermelondb`). |
+| [`gates/check_requirements.py`](gates/check_requirements.py) | `REQUIREMENTS` | Checks required `.env` / shell keys without printing values, flags live keys (`sk_live_`, `rzp_live_`, `pk_live_`, `AIza`), and runs CLI checks safely with `shell=False`. |
+| [`gates/gate_design.py`](gates/gate_design.py) | `DESIGN` | Enforces `tokens.json` schema & WCAG contrast, `style-spec.md`, `preview/*.html`, `handoff.md` (`loading`/`empty`/`error`/`success`), mobile `splash`/`onboarding`, plus optional `gradients`/`motion`/`shadows` (`--require-craft-tokens`). |
+| [`gates/gate_contract.py`](gates/gate_contract.py) | `CONTRACT` | Validates OpenAPI 3.x (`--openapi`), GraphQL (`--graphql`), gRPC (`--proto`), tRPC (`--trpc`), or offline DB (`--local-only --schema`), cross-checking every task's `api: [...]` entries against the contract. |
+| [`gates/gate_task.py`](gates/gate_task.py) | `BUILD` / `FIX` | **Anti-cheat gate:** enforces `owns`, blocks `.skip`/`.only`/`xit`/`xtest`/Dart `skip: true`, deleted tests, and empty-assertion tests; checks Dart `print`/`debugPrint` secrets, `rawQuery` interpolation, hardcoded passwords, `MediaQuery.disableAnimations` on repeating controllers, and `--min-reuse`; re-runs tests and attaches SHA-bound `receipt: { head_sha, tree_clean }`. |
+| [`gates/gate_build.py`](gates/gate_build.py) | `INTEGRATE` | Requires a **clean committed git tree** (fails on conflicts or uncommitted/untracked files), `review.json` with `areas_checked >= 12` **AND** `pass: true`, green suites, HTTP 200 `/api/health`, and attaches SHA-bound `receipt`. |
+| [`gates/check_native_tools.py`](gates/check_native_tools.py) | `INTEGRATE` | Runs installed analyzers (`flutter analyze`, `tsc --noEmit`, `gitleaks` with `gates/gitleaks.toml`, `semgrep`, `osv-scanner`); blocking (`--strict`) in `orchestrator.ts`. |
+| [`gates/check_heavy_qa.py`](gates/check_heavy_qa.py) | `INTEGRATE` | Runs `k6` (or built-in concurrent load smoke), DAST probes (security headers, malformed `%encoding`/`JSON`, `nuclei` if installed), `adb` device check, and DB migration/CI readiness; blocking when `--base-url` is present. |
+| [`gates/checkpoint_stage.py`](gates/checkpoint_stage.py) | `INTEGRATE` / `FIX` | Tags `autopilot/<run>/<stage>` git SHAs before stages and supports clean `rollback` / `list`. |
+| [`gates/extract_video_frames.py`](gates/extract_video_frames.py) | `DESIGN` | Uses `ffmpeg` (auto-detecting WinGet install path) to extract PNG keyframes + `frames.json` from reference `.mp4`/`.mov`/`.webm` videos. |
+| [`gates/check_uimatch.py`](gates/check_uimatch.py) | `TEST` (`UIMATCH`) | **Fails closed** when `design/screens.json` or `qa/uimatch.json` is missing/invalid; supports `--strict-images` (PNG/JPEG/WebP magic-byte check) and `--min-similarity` (Pillow pixel diff). |
+| [`gates/route_bug.py`](gates/route_bug.py) | `TEST` → `FIX` | Filters `qa/merged.json` to `confirmed` `product_defect` findings, routes to `frontend` \| `backend` \| `data` \| `unclear`, emits `.dart` regression paths for Flutter/Dart or `.spec.ts` for web, and writes `qa/scope.txt`. |
+| [`gates/telemetry_summary.py`](gates/telemetry_summary.py) | `RELEASE` | Aggregates per-stage USD cost, retries, and gate pass rates into `telemetry.json`. |
+| [`gates/doctor.py`](gates/doctor.py) | Any | Checks required/optional CLI tools, `.env` live keys, and SHA-256 sync parity against `~/.claude/skills` and `~/.gemini/config/skills`. |
 
 </details>
 
@@ -218,7 +235,7 @@ demo_mode:
   enabled: true
   auto_approve_plan_after_min: 15
   preset_colour: "#1C8A6A"
-  preset_style: "clean-cards"
+  preset_style: "bento"
   skip_design_if_prebaked: true
 
 whatsapp:
@@ -328,7 +345,7 @@ Report back: write {report_path} matching schemas/report.schema.json. If the con
 ```text
 abould-autopilot/
 ├── SKILL.md                  # Claude / Antigravity skill entry point + Stop hook
-├── install.sh                # Installs skill + subagents into ~/.claude & ~/.gemini
+├── install.sh / install.ps1  # Installs skill + subagents into ~/.claude & ~/.gemini
 ├── autopilot.yaml.example    # Sample config: budget caps, demo mode, WhatsApp allow-list
 ├── docs/spec.md              # Technical specification
 ├── src/
@@ -341,44 +358,44 @@ abould-autopilot/
 │   ├── state.ts              # PRD normalization (R1..Rn) & state.json persistence
 │   ├── taskCard.ts           # Structured task-card renderer
 │   └── budget.ts             # Token/USD/loop caps + STOP kill-switch
-├── gates/                    # Python 3 stdlib-only deterministic gate & routing scripts
+├── gates/                    # Python 3 stdlib-only deterministic gates, gitleaks.toml & doctor.py
+├── hooks/                    # autopilot-statusline.{sh,ps1}
+├── scripts/                  # stop-gate.{sh,ps1}, install-service.{sh,ps1}
 ├── prompts/                  # System prompts + task-card & safety skeletons
 ├── schemas/                  # JSON Schemas (autopilot, tasks, report, bug, state, gate)
-├── references/               # Contracts, state machine, bug loop, 12-area checklist
+├── references/               # Contracts, state machine, bug loop, design-craft.md, 12-area checklist
 ├── agents/                   # Subagent definitions
-├── templates/next-postgres/  # Next.js + Prisma + Postgres + Playwright scaffold
-├── board/                    # Live SSE telemetry board & Plan Approval / STOP UI
+├── templates/                # next-postgres, flutter-firebase, react-native-node, fastapi-sqlalchemy, nestjs-postgres, devops/, qa/
+├── board/                    # Hardened Live SSE telemetry board & Plan Approval / STOP UI
 ├── examples/canteen-prd.md   # Sample PRD for quick dry runs
-└── tests/                    # Python gate unit tests + TypeScript orchestrator & board tests
+└── tests/                    # gates/test_gates.py, ts/*.test.ts & benchmarks/run_benchmarks.py
 ```
 
 ---
 
 ## Verification & Tests
 
-Run the full test suite (`6` Python gate tests + `6` TypeScript orchestrator/board tests):
+Run the full test suite (`9` Python gate tests + `16` TypeScript tests), golden benchmarks (`8/8` planted defects caught), and doctor check:
 
 ```bash
+# Python gate unit tests + TypeScript orchestrator/board tests
 npm run test:all
+
+# Executable golden benchmark suite
+python3 -I tests/benchmarks/run_benchmarks.py
+
+# Environment, live-key & global skill sync check
+python3 -I gates/doctor.py --strict-sync
 ```
 
 <details>
-<summary><strong>Latest Verified Test Run (12 / 12 Passing)</strong></summary>
+<summary><strong>Latest Verified Results (All Passing)</strong></summary>
 
-- **Python Gate Suite (`npm run test:gates`):**
-  - `test_gate_build_and_stop_hook` — ok
-  - `test_gate_contract_checks_operation_ids` — ok
-  - `test_gate_plan_passes_valid_dag` — ok
-  - `test_gate_plan_rejects_overlap_missing_req_and_cycle` — ok
-  - `test_gate_task_anticheat_catches_skip_foreign_and_fake_exit` — ok
-  - `test_route_bug_routes_confirmed_only_and_writes_scope` — ok
-- **TypeScript Suite (`npm test`):**
-  - `loadConfig parses autopilot.yaml.example` — pass
-  - `scrubSecrets redacts API keys` — pass
-  - `TaskQueue respects dependencies and designReady gating` — pass
-  - `buildFixTasksFromBugs puts critical bugs ahead of non-critical` — pass
-  - `runAutopilot executes full end-to-end pipeline including bug loop and WhatsApp reporter` — pass
-  - `Board server serves UI, state API, SSE stream, approve and STOP controls` — pass
+- **Python Gate Suite (`tests/gates/test_gates.py`):** **9 / 9 OK** (includes Dart anti-cheat, empty assertions, `diff_hygiene`, SHA-bound receipts, non-REST contracts, `checkpoint_stage.py`, `telemetry_summary.py`, and `check_native_tools.py`)
+- **Golden Benchmark Suite (`tests/benchmarks/run_benchmarks.py`):** **8 / 8 caught** (`D-01`..`D-09`)
+- **TypeScript Suite (`tests/ts/*.test.ts`):** **16 / 16 pass** (Windows-compatible `board/inventory.ts` + full end-to-end run reaching `RELEASE` with `receipt` and `telemetry.json`)
+- **Doctor (`gates/doctor.py --strict-sync`):** **PASS** (`claude` + `antigravity` **IN SYNC**)
+- **PowerShell Scripts (`.ps1`):** **5 / 5** parse with 0 AST errors
 
 </details>
 
